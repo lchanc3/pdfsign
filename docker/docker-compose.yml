@@ -5,12 +5,16 @@ services:
       dockerfile: docker/Dockerfile
     container_name: pdfsign
     ports:
-      - "80:8080"
+      # 對外的 port，預設 80：PORT=8080 docker compose ... up -d
+      # 容器裡固定聽 8080，不用改
+      - "${PORT:-80}:8080"
     restart: unless-stopped
     # volumes:
-    #   # 啟用外掛（規則檔改完 docker restart pdfsign 就生效）
+    #   # 外掛已經包在映像檔裡；要改規則檔又不想重 build，就把目錄掛進來
     #   - ../plugins:/app/plugins
-    #   # 換字型：把 .ttf 掛進來，再用下面的 PDFSIGN_FONT 指路徑
-    #   - ./fonts/kai.ttf:/fonts/kai.ttf:ro
+    #   # 換字型：把 .ttf 掛進來，再用下面的環境變數指路徑
+    #   - ./fonts:/fonts:ro
     # environment:
     #   - PDFSIGN_FONT=/fonts/kai.ttf
+    #   - PDFSIGN_LATIN_FONT=/fonts/latin.ttf     # 設成空字串則英數也用楷體
+    #   - PDFSIGN_TTL_DAYS=7

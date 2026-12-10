@@ -1,0 +1,6 @@
+.git
+.claude
+docs
+**/__pycache__
+venv
+*.pdf

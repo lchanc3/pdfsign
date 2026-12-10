@@ -1119,7 +1119,7 @@ body.mode-on .empty { display: none; }
     </div>
     <div class="panel-foot">
       <button class="primary" id="save">下載簽好的 PDF</button>
-      <button id="reset">刪除</button>
+      <button id="reset">刪除 PDF</button>
     </div>
   </aside>
 </div>
@@ -1907,13 +1907,14 @@ const RESET = { timer: 0 };
 function disarmReset() {
   clearTimeout(RESET.timer);
   RESET.timer = 0;
-  $('#reset').textContent = '刪除';
+  $('#reset').textContent = '刪除 PDF';
   $('#reset').classList.remove('danger');
 }
 
 $('#reset').onclick = () => {
   if (!RESET.timer) {
-    $('#reset').textContent = '確認刪除';
+    // 寫明刪的是整份 PDF：只寫「確認刪除」，有人以為是在刪選取的簽章
+    $('#reset').textContent = '確認刪除此 PDF？';
     $('#reset').classList.add('danger');
     RESET.timer = setTimeout(disarmReset, 10000);
     return;

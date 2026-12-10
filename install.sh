@@ -41,10 +41,10 @@ run() {
 
 APT=(apt-get -o Dpkg::Use-Pty=0 -o Dpkg::Progress-Fancy=0 -qq)
 
-say "安裝系統套件與楷體字型（約 60MB，請稍候）"
+say "安裝系統套件與字型（楷體、英數，約 60MB，請稍候）"
 run "${APT[@]}" update
 run "${APT[@]}" install -y --no-install-recommends \
-  python3 python3-venv python3-pip fontconfig fonts-cns11643-kai
+  python3 python3-venv python3-pip fontconfig fonts-cns11643-kai fonts-liberation
 fc-cache -f >/dev/null 2>&1 || true
 
 say "建立 $DIR"

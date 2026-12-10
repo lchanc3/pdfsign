@@ -3,7 +3,7 @@
 簽章工具 — 點選 PDF 位置，蓋上姓名與民國日期。
 
 輸出為真正的向量文字（字型嵌入），非圖片。
-字型使用全字庫正楷體 TW-Kai。
+中文用全字庫正楷體 TW-Kai，英數用 Liberation Serif（字寬與 Times New Roman 相同）。
 
 執行：
     python3 app.py
@@ -21,6 +21,7 @@ import time
 import uuid
 from datetime import date
 from functools import lru_cache
+from itertools import groupby
 from pathlib import Path
 
 import pymupdf
@@ -36,6 +37,17 @@ FONT_CANDIDATES = [
     "/usr/share/fonts/truetype/cns11643/TW-Kai-Plus-98_1.ttf",
     "/usr/share/fonts/truetype/custom/kaiu.ttf",
 ]
+
+# 英數字用的字型。Liberation Serif 照 Times New Roman 的字寬設計，台灣公文習慣
+# 「中文標楷體、英數 Times New Roman」，換它看起來就是那個樣子，授權也能嵌進 PDF。
+# Debian 的 fonts-liberation 新舊版路徑不同，兩個都找
+LATIN_CANDIDATES = [
+    "/usr/share/fonts/truetype/liberation2/LiberationSerif-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+]
+# 只有這個範圍內、而且英數字型真的有的字才換字型（英文字母、數字、半形標點、
+# 拉丁語系的帶符號字母）。全形標點、中文永遠是楷體
+LATIN_MAX = 0x024F
 
 PORT = int(os.environ.get("PDFSIGN_PORT", "80"))
 RENDER_ZOOM = 2.0
@@ -111,10 +123,52 @@ def find_font() -> str:
 FONT_PATH = find_font()
 FONT = pymupdf.Font(fontfile=FONT_PATH)
 
-# 字型檔換掉、或子集化的方式改了，瀏覽器不該繼續吃快取裡的舊字型（max-age 一天）。
-# 尾巴那個數字是子集化邏輯的版本，改到 webfont() 就把它加一。
+
+def find_latin_font():
+    """英數字型的路徑；找不到就回傳 None，英數照舊用楷體。
+
+    PDFSIGN_LATIN_FONT 設成空字串也是 None：刻意要英數用楷體的人可以這樣關掉。"""
+    override = os.environ.get("PDFSIGN_LATIN_FONT")
+    if override is not None:
+        if not override:
+            return None
+        if not Path(override).is_file():
+            raise RuntimeError(f"PDFSIGN_LATIN_FONT 指到的檔案不存在：{override}")
+        return override
+    for path in LATIN_CANDIDATES:
+        if Path(path).is_file():
+            return path
+    print("找不到英數字型（apt install fonts-liberation），英數字照舊用楷體")
+    return None
+
+
+LATIN_PATH = find_latin_font()
+LATIN = pymupdf.Font(fontfile=LATIN_PATH) if LATIN_PATH else None
+# 換成英數字型的字：前端的網頁字型也只放這些字，瀏覽器跟 PDF 才會逐字選到同一支
+LATIN_CHARS = "".join(chr(c) for c in range(0x20, LATIN_MAX + 1)
+                      if LATIN and LATIN.has_glyph(c)) if LATIN else ""
+LATIN_SET = frozenset(LATIN_CHARS)
+
+
+def text_runs(text: str):
+    """把文字切成連續的（字串, 是否英數）段落，一段一種字型。"""
+    return [("".join(g), lat) for lat, g in groupby(text, key=LATIN_SET.__contains__)]
+
+
+def text_width(text: str, size: float) -> float:
+    return sum((LATIN if lat else FONT).text_length(seg, size)
+               for seg, lat in text_runs(text))
+
+# 字型檔換掉、或子集化的方式改了，瀏覽器不該繼續吃快取裡的舊字型。
+# 前端抓字型的網址都帶著 ?v=FONT_TAG，版本一變就是新網址，所以字型可以快取一年（FONT_CACHE）。
+# 尾巴那個數字是子集化邏輯的版本：改到 subset_font()、webfont()、latin_webfont()，
+# 或改了 LATIN_MAX（哪些字算英數），都要把它加一，不然瀏覽器會拿著舊字型用上一年。
 _font_stat = Path(FONT_PATH).stat()
-FONT_TAG = f"{int(_font_stat.st_mtime)}-{_font_stat.st_size}-2"
+_latin_stat = Path(LATIN_PATH).stat() if LATIN_PATH else None
+FONT_TAG = (f"{int(_font_stat.st_mtime)}-{_font_stat.st_size}"
+            + (f"-{int(_latin_stat.st_mtime)}-{_latin_stat.st_size}" if _latin_stat else "")
+            + "-2")
+FONT_CACHE = {"Cache-Control": "public, max-age=31536000, immutable"}
 
 # 楷體全字庫超過 50MB，直接當 webfont 送給瀏覽器會拖垮渲染，
 # 所以只把畫面上實際用到的字子集化後送出（通常幾十 KB）。
@@ -135,7 +189,7 @@ SEED_CHARS = (
 )
 
 
-def subset_font(path: str, chars: str, index: int = 0) -> bytes:
+def subset_font(path: str, chars: str, index: int = 0, hinting: bool = True) -> bytes:
     """只留 chars 用得到的字，字符重新編號。需要 fontTools。
 
     網頁字型和嵌進 PDF 的字型（戳章、外掛的替代字）共用這一支。嵌進 PDF 時一定要
@@ -145,6 +199,7 @@ def subset_font(path: str, chars: str, index: int = 0) -> bytes:
     opts = SubsetOptions()
     opts.layout_features = []
     opts.notdef_outline = True
+    opts.hinting = hinting
     opts.recalc_bounds = False
     opts.ignore_missing_unicodes = True
     opts.drop_tables += ["meta"]     # 本來就會被丟掉，先講好免得每次都印警告
@@ -167,6 +222,15 @@ def webfont(chars: str) -> bytes:
     if not HAVE_FONTTOOLS:
         return Path(FONT_PATH).read_bytes()
     return subset_font(FONT_PATH, chars or SEED_CHARS)
+
+
+@lru_cache(maxsize=1)
+def latin_webfont() -> bytes:
+    """英數字型的網頁版：LATIN_CHARS 整組放進去，一次載完就好。"""
+    if not HAVE_FONTTOOLS:
+        return Path(LATIN_PATH).read_bytes()
+    # 英數字型的 hinting 指令佔掉大半檔案（Times 類 175 KB → 52 KB），預覽用不到
+    return subset_font(LATIN_PATH, LATIN_CHARS, hinting=False)
 
 app = FastAPI(title="簽章工具")
 
@@ -342,20 +406,30 @@ def sign(req: SignRequest):
     # 每次簽署用不重複的字型別名。若沿用固定名稱，對「已經簽過一次」的檔案
     # 再簽時，PyMuPDF 會重用頁面裡既有的（已子集化的）字型資源而忽略 fontfile，
     # 導致新字沒有對應字符，輸出變成空白方框。
-    alias = "kai" + uuid.uuid4().hex[:8]
+    tag = uuid.uuid4().hex[:8]
 
     # 先把戳章用得到的字做成子集再嵌。整支楷體嵌進去的話，MuPDF 會替整套字
     # 寫一份 ToUnicode，事後的 subset_fonts 只縮字型本體、不縮這張表，
     # 蓋幾個字檔案就多將近 100 KB（TW-Kai 字更多，多更多）
     # 空白（半形、全形）也要留：文字裡的空白照樣會寫進 PDF，子集裡沒有它就會
     # 畫成 .notdef 的方框。只有換行不會寫出去（上面先切成一行一行了）。
-    stamp_chars = "".join(sorted({ch for p in req.placements
-                                  for ch in p.name + p.dateText if ch not in "\r\n"}))
-    stamp_font = webfont(stamp_chars) if HAVE_FONTTOOLS and stamp_chars else None
-    font_ready: set[int] = set()
+    # 中文、英數各自一支字型（見 text_runs），各自只放自己那幾個字。
+    used = {ch for p in req.placements for ch in p.name + p.dateText if ch not in "\r\n"}
+    kai_chars = "".join(sorted(ch for ch in used if ch not in LATIN_SET))
+    latin_chars = "".join(sorted(ch for ch in used if ch in LATIN_SET))
+    # 是否英數 → (別名, 子集後的字型, 字型檔)。沒裝 fontTools 時子集是 None，改嵌整支字型檔
+    faces = {
+        False: ("kai" + tag,
+                webfont(kai_chars) if HAVE_FONTTOOLS and kai_chars else None,
+                FONT_PATH),
+        True: ("lat" + tag,
+               subset_font(LATIN_PATH, latin_chars) if HAVE_FONTTOOLS and latin_chars else None,
+               LATIN_PATH),
+    }
+    font_ready: set = set()     # 哪一頁已經嵌了哪一支：(頁碼, 是否英數)
 
     def width(text: str, size: float) -> float:
-        return FONT.text_length(text, size) if text else 0.0
+        return text_width(text, size) if text else 0.0
 
     def start_at(total: float, left: float, align: str) -> float:
         if align == "left":
@@ -375,14 +449,17 @@ def sign(req: SignRequest):
         step = p.nameSize * LINE_FACTOR
         base = py + step * (len(lines) - 1)   # 最後一行的基線，日期靠著它擺
 
-        if stamp_font and p.page not in font_ready:
-            page.insert_font(fontname=alias, fontbuffer=stamp_font)
-            font_ready.add(p.page)
-
         def put(text: str, x: float, y: float, size: float) -> None:
-            page.insert_text((x, y), text, fontname=alias,
-                             fontfile=None if stamp_font else FONT_PATH,
-                             fontsize=size, color=(0, 0, 0))
+            # 一段一種字型接著寫，下一段從上一段量出來的寬度後面開始
+            for seg, lat in text_runs(text):
+                alias, buf, path = faces[lat]
+                if buf and (p.page, lat) not in font_ready:
+                    page.insert_font(fontname=alias, fontbuffer=buf)
+                    font_ready.add((p.page, lat))
+                page.insert_text((x, y), seg, fontname=alias,
+                                 fontfile=None if buf else path,
+                                 fontsize=size, color=(0, 0, 0))
+                x += (LATIN if lat else FONT).text_length(seg, size)
 
         def put_line(text: str, y: float) -> None:
             if text.strip():
@@ -444,7 +521,18 @@ def font(chars: str = ""):
     return Response(
         webfont(wanted),
         media_type="font/ttf",
-        headers={"Cache-Control": "public, max-age=86400"},
+        headers=FONT_CACHE,
+    )
+
+
+@app.get("/latin.ttf")
+def latin_font():
+    if not LATIN_PATH:
+        raise HTTPException(404, "沒有英數字型")
+    return Response(
+        latin_webfont(),
+        media_type="font/ttf",
+        headers=FONT_CACHE,
     )
 
 
@@ -537,7 +625,9 @@ INDEX = r"""<!doctype html>
 <title>簽章工具</title>
 <style>
 :root {
-  --kai: 'TWKai', serif;   /* TWKai 由 JS 分批註冊，未載入的字自動退回 serif */
+  /* 英數字用 PdfsignLatin、中文用 TWKai，跟輸出的 PDF 一樣逐字挑。
+     兩支都由 JS 註冊，還沒載入的字自動往後退 */
+  --kai: 'PdfsignLatin', 'TWKai', serif;
   --desk: #E4E5E1;
   --desk-deep: #D2D4CE;
   --ink: #1F2328;
@@ -767,7 +857,9 @@ body.pages-loading .toast { bottom: 4.25rem; }
 }
 
 .mark { pointer-events: auto; cursor: grab; }
-.mark text { font-family: var(--kai); fill: #000; }
+/* PDF 裡的字不做字距微調、不接連字，畫面上也不要，寬度才對得起來 */
+.mark text { font-family: var(--kai); fill: #000;
+             font-kerning: none; font-variant-ligatures: none; }
 .mark rect { fill: transparent; stroke: transparent; stroke-width: 1; }
 .mark:hover rect { stroke: var(--ink-faint); }
 .mark.on rect { fill: var(--seal-wash); stroke: var(--seal); }
@@ -1487,6 +1579,17 @@ function loadFont() {
     });
 }
 
+// 英數字型字少，開頁面時整支載入一次。後端沒有英數字型時就不載，
+// 英數字自然退回楷體，跟輸出的 PDF 一致。
+const HAS_LATIN = __HASLATIN__;
+if (HAS_LATIN) {
+  fetch('/latin.ttf?v=' + FONT_TAG)
+    .then(r => r.ok ? r.arrayBuffer() : Promise.reject())
+    .then(buf => new FontFace('PdfsignLatin', buf, { unicodeRange: 'U+20-24F' }).load())
+    .then(face => { document.fonts.add(face); drawMarks(); })
+    .catch(() => {});
+}
+
 // 注音輸入法連組字中的符號都會觸發 input，組字期間整個跳過。
 function refreshFont() {
   if (KAI.composing) return;
@@ -1855,6 +1958,7 @@ def index():
     return (
         INDEX.replace("__SEED__", json.dumps(SEED_CHARS, ensure_ascii=False))
         .replace("__FONTTAG__", json.dumps(FONT_TAG))
+        .replace("__HASLATIN__", json.dumps(bool(LATIN_PATH)))
         .replace("__PLUGINS__", scripts)
     )
 

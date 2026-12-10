@@ -496,7 +496,8 @@ function mode() {
 const gauge = document.createElementNS(SVGNS, 'svg');
 gauge.setAttribute('class', 'ff-gauge');
 const gtext = document.createElementNS(SVGNS, 'text');
-gtext.style.fontFamily = 'TWKai, serif';
+gtext.style.fontFamily = 'var(--kai)';      // 跟戳章同一組字型（中文楷體、英數另一支）
+gtext.style.fontKerning = 'none';
 gauge.appendChild(gtext);
 document.body.appendChild(gauge);
 

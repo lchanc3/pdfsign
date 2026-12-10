@@ -1,8 +1,8 @@
 FROM python:3.12-slim
 
-# Install font: TW-Kai
+# Install fonts: TW-Kai (Chinese) + Liberation Serif (Latin, Times New Roman metrics)
 RUN apt-get update \
- && apt-get install -y --no-install-recommends fonts-cns11643-kai \
+ && apt-get install -y --no-install-recommends fonts-cns11643-kai fonts-liberation \
  && fc-cache -f \
  && rm -rf /var/lib/apt/lists/*
 

@@ -65,7 +65,7 @@ docker compose -f docker/docker-compose.yml up -d --build
 ### 手動
 
 ```bash
-sudo apt install fontconfig fonts-cns11643-kai && fc-cache -f
+sudo apt install fontconfig fonts-cns11643-kai fonts-liberation && fc-cache -f
 python3 -m venv venv
 ./venv/bin/pip install -r requirements.txt
 ./venv/bin/python pdfsign.py
@@ -229,6 +229,20 @@ PDFSIGN_FONT=/path/to/your.ttf python3 pdfsign.py
 
 安裝腳本裝的是 **全字庫正楷體（TW-Kai）**，教育部釋出、可自由使用。
 
+### 英數字
+
+戳章裡的英文字母、數字、半形標點改用 **Liberation Serif**（`fonts-liberation`），
+它的字寬跟 Times New Roman 完全相同，搭起來就是公文常見的「中文標楷體、英數 Times New Roman」。
+中文、全形標點仍是楷體；畫面預覽也照同樣規則逐字挑字型。預設依序尋找：
+
+```
+/usr/share/fonts/truetype/liberation2/LiberationSerif-Regular.ttf
+/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf
+```
+
+找不到時英數字照舊用楷體。要指定其他字型用 `PDFSIGN_LATIN_FONT=/path/to/font.ttf`；
+設成空字串（`PDFSIGN_LATIN_FONT=`）則刻意讓英數也用楷體。
+
 ---
 
 ## 服務管理
@@ -249,6 +263,7 @@ journalctl -u pdfsign -n 50
 |---|---|---|
 | `PDFSIGN_PORT` | `80` | 監聽的 port |
 | `PDFSIGN_FONT` | 自動尋找 | 指定字型檔路徑 |
+| `PDFSIGN_LATIN_FONT` | 自動尋找 Liberation Serif | 英數字用的字型；設成空字串則英數也用楷體 |
 | `PDFSIGN_WORK_DIR` | `/var/lib/pdfsign` | 上傳檔的暫存目錄。上傳到一半的檔案放在底下的 `upload-tmp/`，不放 `/tmp`（常是 tmpfs，會吃記憶體） |
 | `PDFSIGN_TTL_DAYS` | `7` | 暫存檔保留幾天 |
 | `PDFSIGN_PLUGIN_DIR` | 程式旁的 `plugins/` | 外掛目錄 |
@@ -277,4 +292,5 @@ journalctl -u pdfsign -n 50
 實務上的意思：自用、內部部署都沒問題；若要把它包成服務提供給他人使用，
 必須一併公開你的修改版原始碼。若需要專有授權，得另外向 Artifex 取得 PyMuPDF 的商業授權。
 
-字型 TW-Kai 由中華民國教育部以公開授權釋出，不受本專案授權條款拘束。
+字型 TW-Kai 由中華民國教育部以公開授權釋出，Liberation Serif 採 SIL Open Font License，
+兩者都不受本專案授權條款拘束。

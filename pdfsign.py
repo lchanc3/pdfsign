@@ -347,8 +347,10 @@ def sign(req: SignRequest):
     # 先把戳章用得到的字做成子集再嵌。整支楷體嵌進去的話，MuPDF 會替整套字
     # 寫一份 ToUnicode，事後的 subset_fonts 只縮字型本體、不縮這張表，
     # 蓋幾個字檔案就多將近 100 KB（TW-Kai 字更多，多更多）
+    # 空白（半形、全形）也要留：文字裡的空白照樣會寫進 PDF，子集裡沒有它就會
+    # 畫成 .notdef 的方框。只有換行不會寫出去（上面先切成一行一行了）。
     stamp_chars = "".join(sorted({ch for p in req.placements
-                                  for ch in p.name + p.dateText if not ch.isspace()}))
+                                  for ch in p.name + p.dateText if ch not in "\r\n"}))
     stamp_font = webfont(stamp_chars) if HAVE_FONTTOOLS and stamp_chars else None
     font_ready: set[int] = set()
 

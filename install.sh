@@ -2,14 +2,23 @@
 # 在 Debian / Ubuntu（含 Proxmox LXC）安裝簽章工具並設為系統服務。
 #   sudo bash install.sh
 #
-# 環境變數：PDFSIGN_DIR（預設 /opt/pdfsign）、PDFSIGN_PORT（預設 80）
-#           PDFSIGN_PLUGINS=formfill 要一起裝的外掛（逗號分隔，all 代表全部）
+# 環境變數：PDFSIGN_DIR（預設 /opt/pdfsign）
+#           PDFSIGN_PORT（預設 80；已經裝過的話沿用原本的 port）
+#           PDFSIGN_PLUGINS 要裝的外掛：all（預設，全部）、none（不裝），
+#                           或逗號分隔的名稱，例如 formfill,retype
 #           VERBOSE=1 顯示完整安裝過程
 set -euo pipefail
 
 DIR=${PDFSIGN_DIR:-/opt/pdfsign}
-PORT=${PDFSIGN_PORT:-80}
-PLUGINS=${PDFSIGN_PLUGINS:-}
+PORT=${PDFSIGN_PORT:-}
+if [[ -z $PORT ]] && systemctl cat pdfsign >/dev/null 2>&1; then
+  # 讀 systemd 合併後的設定，用 drop-in 改過的 port 也讀得到
+  PORT=$(systemctl show pdfsign -p Environment --value \
+         | tr ' ' '\n' | sed -n 's/^PDFSIGN_PORT=//p' | tail -1)
+fi
+PORT=${PORT:-80}
+PLUGINS=${PDFSIGN_PLUGINS:-all}
+if [[ $PLUGINS == none ]]; then PLUGINS=""; fi
 VERBOSE=${VERBOSE:-0}
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)
 
@@ -53,8 +62,8 @@ install -m 644 "$SRC/pdfsign.py" "$DIR/pdfsign.py"
 install -m 644 "$SRC/requirements.txt" "$DIR/requirements.txt"
 install -d "$DIR/plugins"
 
-# 外掛是選用的。之後想加，重跑一次 install.sh 並帶上 PDFSIGN_PLUGINS 即可；
-# 已經存在的規則檔不覆蓋，免得把改過的設定洗掉。
+# 預設裝 plugins/ 底下全部的外掛。重跑 install.sh 會更新外掛程式，
+# 但已經存在的規則檔不覆蓋，免得把改過的設定洗掉。
 if [[ -n $PLUGINS ]]; then
   if [[ $PLUGINS == all ]]; then
     NAMES=$(cd "$SRC/plugins" 2>/dev/null && ls *.py 2>/dev/null | sed 's/\.py$//')

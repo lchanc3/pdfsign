@@ -6,15 +6,17 @@
 #   bash -c "$(curl -fsSL https://raw.githubusercontent.com/lchanc3/pdfsign/main/pve-install.sh)"
 #
 # 可用環境變數（全部都有預設值）：
-#   CTID=201 CT_HOSTNAME=pdfsign DISK=8 CORES=1 RAM=512
+#   CTID=201 CT_HOSTNAME=pdfsign DISK=8 CORES=1 RAM=1024
 #   BRIDGE=vmbr0 IPV4=dhcp                       # 或 IPV4=10.0.0.50/24 GATEWAY=10.0.0.1
 #   STORAGE=local-lvm TEMPLATE_STORAGE=local
 #   PORT=80 PASSWORD=<自訂 root 密碼> VERBOSE=1
-#   PDFSIGN_PLUGINS=formfill                     # 要一起裝的外掛，逗號分隔
+#   PDFSIGN_PLUGINS=all                          # all（預設）、none，或逗號分隔的外掛名稱
+#   REPO=lchanc3/pdfsign REF=main                # 從哪個 GitHub repo、分支或 tag 抓程式
 #
 set -euo pipefail
 
-RAW=${RAW:-https://raw.githubusercontent.com/lchanc3/pdfsign/main}
+REPO=${REPO:-lchanc3/pdfsign}
+REF=${REF:-main}
 VERBOSE=${VERBOSE:-0}
 
 say() { printf '  \033[36m→\033[0m %s\n' "$*"; }
@@ -49,12 +51,12 @@ CTID=${CTID:-$(pvesh get /cluster/nextid)}
 CT_HOSTNAME=${CT_HOSTNAME:-pdfsign}
 DISK=${DISK:-8}
 CORES=${CORES:-1}
-RAM=${RAM:-512}
+RAM=${RAM:-1024}
 BRIDGE=${BRIDGE:-vmbr0}
 IPV4=${IPV4:-dhcp}
 GATEWAY=${GATEWAY:-}
 PORT=${PORT:-80}
-PLUGINS=${PDFSIGN_PLUGINS:-}
+PLUGINS=${PDFSIGN_PLUGINS:-all}
 PASSWORD=${PASSWORD:-$(head -c 18 /dev/urandom | base64 | tr -d '/+=' | head -c 16)}
 
 pct status "$CTID" &>/dev/null && die "CTID $CTID 已被使用，換一個：CTID=xxx bash $0"
@@ -130,32 +132,25 @@ if [[ -n ${BASH_SOURCE[0]:-} ]]; then
   SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || SELF_DIR=""
 fi
 
-pct exec "$CTID" -- mkdir -p /opt/pdfsign-src
 TMPDIR_LOCAL=$(mktemp -d)
 trap 'rm -rf "$TMPDIR_LOCAL"' EXIT
 
-FILES="pdfsign.py requirements.txt install.sh"
-
-# 外掛：規則檔可有可無，抓不到就讓外掛用內建預設
-if [[ -n $PLUGINS ]]; then
-  pct exec "$CTID" -- mkdir -p /opt/pdfsign-src/plugins
-  mkdir -p "$TMPDIR_LOCAL/plugins"
-  for n in ${PLUGINS//,/ }; do
-    FILES="$FILES plugins/$n.py plugins/$n.rules.jsonc plugins/$n.rules.json"
-  done
+# 從 clone 下來的目錄執行就用手邊的檔案，否則整包從 GitHub 抓（外掛有哪些不用事先知道）
+if [[ -n $SELF_DIR && -f "$SELF_DIR/pdfsign.py" && -f "$SELF_DIR/install.sh" ]]; then
+  PARTS="pdfsign.py requirements.txt install.sh"
+  [[ -d "$SELF_DIR/plugins" ]] && PARTS="$PARTS plugins"
+  # shellcheck disable=SC2086
+  tar -C "$SELF_DIR" -czf "$TMPDIR_LOCAL/src.tar.gz" $PARTS
+  STRIP=0
+else
+  curl -fsSL "https://codeload.github.com/$REPO/tar.gz/$REF" -o "$TMPDIR_LOCAL/src.tar.gz" \
+    || die "下載程式失敗（REPO=$REPO REF=$REF）"
+  STRIP=1
 fi
-
-for f in $FILES; do
-  if [[ -n $SELF_DIR && -f "$SELF_DIR/$f" ]]; then
-    run pct push "$CTID" "$SELF_DIR/$f" "/opt/pdfsign-src/$f"
-  elif curl -fsSL "$RAW/$f" -o "$TMPDIR_LOCAL/$f" 2>/dev/null; then
-    run pct push "$CTID" "$TMPDIR_LOCAL/$f" "/opt/pdfsign-src/$f"
-  elif [[ $f == *.rules.json || $f == *.rules.jsonc ]]; then
-    :
-  else
-    die "取得 $f 失敗（RAW=$RAW）"
-  fi
-done
+run pct push "$CTID" "$TMPDIR_LOCAL/src.tar.gz" /opt/pdfsign-src.tar.gz
+run pct exec "$CTID" -- bash -c "rm -rf /opt/pdfsign-src && mkdir -p /opt/pdfsign-src \
+  && tar -xzf /opt/pdfsign-src.tar.gz -C /opt/pdfsign-src --strip-components=$STRIP \
+  && rm /opt/pdfsign-src.tar.gz"
 ok "程式檔已傳入"
 
 pct exec "$CTID" -- env PDFSIGN_PORT="$PORT" PDFSIGN_PLUGINS="$PLUGINS" VERBOSE="$VERBOSE" \

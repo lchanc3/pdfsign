@@ -269,6 +269,8 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
 .fp-name { flex:0 0 13rem; font-size:.85rem; color:var(--ink-soft); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .fp-sample { font-size:1.25rem; white-space:nowrap; overflow:hidden; }
 .fp-msg { padding:1.5rem 1.25rem; color:var(--ink-soft); font-size:.9rem; }
+.fp-group { padding:.45rem 1.25rem .3rem; font-size:.75rem; color:var(--ink-faint); background:#FAFAF9;
+            border-bottom:1px solid var(--line); position:sticky; top:0; }
 .fp-foot { padding:.7rem 1.25rem; border-top:1px solid var(--line); display:flex; justify-content:space-between; gap:.5rem; }
 `;
 
@@ -395,24 +397,44 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
     }
   }
 
+  // 常用的排在最上面。認 PostScript 名稱：家族名稱會隨系統語言變（標楷體／DFKai-SB）
+  const PINNED = [/^DFKaiShu-SB/i, /^TimesNewRoman(PS)?(MT)?$/i, /^Arial(MT)?$/i];
+  const pinRank = f => {
+    const i = PINNED.findIndex(re => re.test(f.postscriptName));
+    return i < 0 ? PINNED.length : i;
+  };
+
   function paintList() {
     if (!all) return;
     const q = search.value.trim().toLowerCase();
     const cur = fonts[mode]?.ps;
-    const rows = all
-      .filter(f => !q || f.family.toLowerCase().includes(q) || f.fullName.toLowerCase().includes(q))
-      .slice(0, 400)
-      .map(f => {
-        const b = document.createElement('button');
-        b.dataset.ps = f.postscriptName;
-        if (f.postscriptName === cur) b.className = 'on';
-        const n = document.createElement('span'); n.className = 'fp-name'; n.textContent = f.family;
-        const s = document.createElement('span'); s.className = 'fp-sample'; s.textContent = SAMPLE[mode];
-        // 預覽直接用系統字型的名字，不用先讀檔
-        s.style.fontFamily = `"${f.family.replace(/"/g, '')}", "${f.postscriptName}", serif`;
-        b.append(n, s);
-        return b;
-      });
+    const hits = all
+      .filter(f => !q || f.family.toLowerCase().includes(q) || f.fullName.toLowerCase().includes(q));
+    const pinned = hits.filter(f => pinRank(f) < PINNED.length).sort((a, b) => pinRank(a) - pinRank(b));
+    const rest = hits.filter(f => pinRank(f) === PINNED.length);
+    const group = text => {
+      const g = document.createElement('div');
+      g.className = 'fp-group';
+      g.textContent = text;
+      return g;
+    };
+    const row = f => {
+      const b = document.createElement('button');
+      b.dataset.ps = f.postscriptName;
+      if (f.postscriptName === cur) b.className = 'on';
+      const n = document.createElement('span'); n.className = 'fp-name'; n.textContent = f.family;
+      const s = document.createElement('span'); s.className = 'fp-sample'; s.textContent = SAMPLE[mode];
+      // 預覽直接用系統字型的名字，不用先讀檔
+      s.style.fontFamily = `"${f.family.replace(/"/g, '')}", "${f.postscriptName}", serif`;
+      b.append(n, s);
+      return b;
+    };
+    const rows = [];
+    if (pinned.length) rows.push(group('常用'), ...pinned.map(row));
+    if (rest.length) {
+      if (pinned.length) rows.push(group('全部字型'));
+      rows.push(...rest.slice(0, 400).map(row));
+    }
     if (!rows.length) { msg.textContent = '找不到符合的字型'; rows.push(msg); }
     listBox.replaceChildren(...rows);
   }

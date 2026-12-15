@@ -427,8 +427,9 @@
 .ff-rules textarea { width:100%; box-sizing:border-box; padding:.5rem .6rem; border:1px solid var(--line);
                      border-radius:3px; font:.76rem/1.55 ui-monospace, Consolas, "Cascadia Mono", monospace;
                      tab-size:2; resize:vertical; white-space:pre; overflow:auto; }
-.ff-rules-foot { display:flex; align-items:baseline; justify-content:space-between; gap:.75rem;
-                 margin-top:.35rem; font-size:.8rem; }
+.ff-rules-foot { display:flex; align-items:center; justify-content:space-between; gap:.75rem;
+                 margin:0 0 .45rem; font-size:.8rem; }
+.ff-rules-acts { display:flex; gap:.4rem; flex-shrink:0; }
 .ff-rules-foot span { color:var(--ink-soft); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ff-rules-foot span.bad { color:var(--seal); }
 .ff-rules-foot button { flex-shrink:0; font-size:.8rem; padding:.2rem .6rem; }
@@ -544,16 +545,32 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
   function setupRules() {
     const box = document.createElement('fieldset');
     box.className = 'ff-rules';
+    // 平常只顯示一行狀態，要改才展開（規則本身是給會寫 JSONC 的人看的）
     box.innerHTML = `<legend>填表規則</legend>
-      <textarea id="sFfRules" rows="10" spellcheck="false" autocomplete="off" wrap="off"
-                aria-label="填表規則" aria-describedby="sFfState"></textarea>
       <div class="ff-rules-foot"><span id="sFfState" aria-live="polite"></span>
-        <button type="button" id="sFfDefault" hidden>還原預設規則</button></div>
-      <p class="hint">寫法見規則最上面的說明</p>`;
+        <span class="ff-rules-acts">
+          <button type="button" id="sFfDefault" hidden>還原預設規則</button>
+          <button type="button" id="sFfEdit" aria-expanded="false" aria-controls="sFfBody">編輯</button></span></div>
+      <div id="sFfBody" hidden>
+        <textarea id="sFfRules" rows="10" spellcheck="false" autocomplete="off" wrap="off"
+                  aria-label="填表規則" aria-describedby="sFfState"></textarea>
+        <p class="hint">寫法見規則最上面的說明</p></div>`;
     document.querySelector('#settingsExtra').appendChild(box);
     const ta = box.querySelector('textarea');
     const stateEl = box.querySelector('#sFfState');
     const resetBtn = box.querySelector('#sFfDefault');
+    const editBtn = box.querySelector('#sFfEdit');
+    const body = box.querySelector('#sFfBody');
+    const expand = on => {
+      body.hidden = !on;
+      editBtn.setAttribute('aria-expanded', String(on));
+      editBtn.textContent = on ? '收起' : '編輯';
+    };
+    editBtn.onclick = () => {
+      const on = body.hidden;
+      expand(on);
+      if (on) ta.focus({ preventScroll: true });
+    };
     let timer = 0, seq = 0;
     let opened = null;      // 打開設定時的那份規則，跟它不一樣才算有改
     const dirty = () => opened !== null && ta.value !== opened;
@@ -597,6 +614,7 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
       if (!dlg.open) return;
       ta.value = opened = (await rulesNow()).text ?? '';
       ta.scrollTop = 0;
+      expand(false);
       check();
     }).observe(dlg, { attributes: true, attributeFilter: ['open'] });
 

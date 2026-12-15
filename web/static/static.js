@@ -83,8 +83,8 @@
     }
     if (path === '/api/sign') {
       if (!fonts.kai) {
-        openPicker('kai');
-        return json({ detail: '請先選擇中文字型' }, 400);
+        if (typeof openSettings === 'function') openSettings();
+        return json({ detail: '請先在設定裡選擇中文字型' }, 400);
       }
       const req = JSON.parse(init.body);
       if (req.extra && Object.keys(req.extra).length)
@@ -248,12 +248,12 @@
   // ---------------------------------------------------------------- 介面
 
   const css = `
-.font-bar { padding:.65rem 1.25rem; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:.7rem; }
-.font-bar .chips button { font-family: inherit; font-size:.85rem; }
-.font-bar .chips button.missing { border-color: var(--seal); color: var(--seal); }
-.intro-font { margin-top:1.1rem; font-size:.85rem; color:var(--ink-soft); }
-.intro-font button { padding:.2rem .6rem; font-size:.85rem; margin-left:.3rem; }
-.local-note { margin-top:.6rem; font-size:.8rem; color:var(--ink-faint); }
+.font-row { display:flex; align-items:center; gap:.6rem; margin-bottom:.55rem; }
+.font-row > span { flex:0 0 4.5rem; font-size:.82rem; color:var(--ink-soft); }
+.font-row button { flex:1; text-align:left; font-size:.9rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.font-row button.missing { border-color: var(--seal); color: var(--seal); }
+.intro-note { margin-top:.4rem; font-size:.8rem; color:var(--ink-faint); }
+.intro-note .warn { color: var(--seal); }
 dialog.fp { border:1px solid var(--line); border-radius:6px; padding:0; width:min(560px, 92vw);
             max-height:80vh; box-shadow:0 10px 40px rgba(0,0,0,.2); }
 dialog.fp::backdrop { background: rgba(0,0,0,.25); }
@@ -280,9 +280,11 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
     document.querySelectorAll('[data-font-slot]').forEach(b => {
       const slot = b.dataset.fontSlot;
       const f = fonts[slot];
-      b.textContent = `${LABEL[slot]}：` + (f ? f.family : slot === 'latin' ? '同中文' : '未選擇');
+      b.textContent = f ? f.family : slot === 'latin' ? '同中文字型' : '未選擇';
       b.classList.toggle('missing', slot === 'kai' && !f);
     });
+    const warn = document.querySelector('.intro-note .warn');
+    if (warn) warn.hidden = !!fonts.kai;
   }
 
   function setup() {
@@ -290,19 +292,20 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
     style.textContent = css;
     document.head.appendChild(style);
 
-    // 側欄：放在「下一個蓋上」上面
-    const bar = document.createElement('div');
-    bar.className = 'font-bar';
-    bar.innerHTML = `<span class="presets-hint">字型</span>
-      <div class="chips"><button data-font-slot="kai"></button><button data-font-slot="latin"></button></div>`;
-    document.querySelector('.presets').before(bar);
+    // 字型放進「預設值」設定裡，跟姓名、日期格式在一起
+    const box = document.createElement('fieldset');
+    box.innerHTML = `<legend>字型</legend>
+      <div class="font-row"><span>中文字型</span><button type="button" data-font-slot="kai"></button></div>
+      <div class="font-row"><span>英數字型</span><button type="button" data-font-slot="latin"></button></div>
+      <p class="hint">用這台電腦已安裝的字型，只嵌入用到的字。</p>`;
+    document.querySelector('#settingsExtra').appendChild(box);
 
-    // 起始畫面：開檔前就能先挑好
-    const intro = document.createElement('div');
-    intro.className = 'intro-font';
-    intro.innerHTML = `<button data-font-slot="kai"></button><button data-font-slot="latin"></button>
-      <div class="local-note">檔案只在你的瀏覽器裡處理，不會上傳</div>`;
-    document.querySelector('#drop').after(intro);
+    // 起始畫面：說明檔案不會上傳；還沒選字型時提醒一下
+    const note = document.createElement('div');
+    note.className = 'intro-note';
+    note.innerHTML = `檔案只在你的瀏覽器裡處理，不會上傳
+      <div class="warn" hidden>還沒選字型：請到「預設值設定」選擇</div>`;
+    document.querySelector('.intro-settings').after(note);
 
     document.addEventListener('click', e => {
       const b = e.target.closest('[data-font-slot]');

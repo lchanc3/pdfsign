@@ -123,25 +123,48 @@
     return out;
   }
 
+  // 字型名稱表裡同一個名字常有好幾種語言，優先拿繁中（台灣、香港、澳門），再來簡中、英文
+  const LANG_RANK = [0x0404, 0x0C04, 0x1404, 0x0804, 0x1004, 0x0409];
   function nameOf(view, t, id) {
     const name = t.name;
     if (!name) return '';
     const count = u16(view, name.off + 2), strings = name.off + u16(view, name.off + 4);
-    let mac = '';
+    let best = '', bestRank = Infinity, mac = '';
     for (let i = 0; i < count; i++) {
       const r = name.off + 6 + i * 12;
-      const platform = u16(view, r), nameId = u16(view, r + 6);
+      const platform = u16(view, r), lang = u16(view, r + 4), nameId = u16(view, r + 6);
       if (nameId !== id) continue;
       const len = u16(view, r + 8), off = strings + u16(view, r + 10);
       if (platform === 3 || platform === 0) {
+        const at = LANG_RANK.indexOf(lang);
+        const rank = at < 0 ? LANG_RANK.length : at;
+        if (rank >= bestRank) continue;
         let s = '';
         for (let k = 0; k < len; k += 2) s += String.fromCharCode(u16(view, off + k));
-        return s;
+        best = s; bestRank = rank;
+      } else if (platform === 1 && !mac) {
+        for (let k = 0; k < len; k++) mac += String.fromCharCode(view.getUint8(off + k));
       }
-      if (platform === 1 && !mac) for (let k = 0; k < len; k++) mac += String.fromCharCode(view.getUint8(off + k));
     }
-    return mac;
+    return best || mac;
   }
+
+  // 瀏覽器列出的本機字型只有英文名，中文字型看不出是哪一支。常見的對回中文名稱，
+  // 清單上顯示中文、也能用中文搜尋；選定之後改用字型檔裡的繁中名稱
+  const LOCAL_NAME = {
+    'DFKai-SB': '標楷體', 'PMingLiU': '新細明體', 'MingLiU': '細明體',
+    'PMingLiU-ExtB': '新細明體-ExtB', 'MingLiU-ExtB': '細明體-ExtB',
+    'MingLiU_HKSCS': '細明體_HKSCS', 'MingLiU_HKSCS-ExtB': '細明體_HKSCS-ExtB',
+    'Microsoft JhengHei': '微軟正黑體', 'Microsoft JhengHei UI': '微軟正黑體 UI',
+    'Microsoft JhengHei Light': '微軟正黑體 Light',
+    'Microsoft YaHei': '微軟雅黑體', 'Microsoft YaHei UI': '微軟雅黑體 UI',
+    'SimSun': '宋體', 'NSimSun': '新宋體', 'SimSun-ExtB': '宋體-ExtB', 'SimHei': '黑體',
+    'KaiTi': '楷體', 'FangSong': '仿宋', 'DengXian': '等線',
+    'Noto Sans TC': '思源黑體', 'Noto Serif TC': '思源宋體',
+    'Source Han Sans TC': '思源黑體', 'Source Han Serif TC': '思源宋體',
+    'TW-Kai': '全字庫正楷體', 'TW-Sung': '全字庫正宋體',
+  };
+  const shown = f => LOCAL_NAME[f.family] || f.family;
 
   // TTC（一個檔案裡好幾支字型，例如細明體、微軟正黑體）拆出其中一支，變成一般的 TTF
   function extract(buf, at) {
@@ -196,16 +219,25 @@
   const CSS_NAME = { kai: 'TWKai', latin: 'PdfsignLatin' };   // 原版 --kai 變數裡的名字
 
   async function apply(slot, font) {
-    if (faces[slot]) { document.fonts.delete(faces[slot]); faces[slot] = null; }
+    let face = null;
     if (font) {
-      // 畫面跟 PDF 用同一份位元組，字寬才會一模一樣
-      const face = new FontFace(CSS_NAME[slot], font.data.slice(0),
-                                slot === 'latin' ? { unicodeRange: 'U+20-24F' } : {});
-      await face.load();
-      document.fonts.add(face);
-      faces[slot] = face;
+      const opts = slot === 'latin' ? { unicodeRange: 'U+20-24F' } : {};
+      // 畫面跟 PDF 用同一份字型，字寬才會一模一樣。先拿位元組直接給瀏覽器；
+      // 細明體這類很大的舊字型瀏覽器不收（Invalid font data），已安裝的就改用名字指過去，
+      // 一樣是同一個字型檔
+      try {
+        face = await new FontFace(CSS_NAME[slot], font.data.slice(0), opts).load();
+      } catch (err) {
+        if (!font.local) throw err;
+        const src = font.local.filter(Boolean).map(n => `local("${n.replace(/"/g, '')}")`).join(', ');
+        face = await new FontFace(CSS_NAME[slot], src, opts).load();
+      }
     }
+    // PDF 引擎也收得下才換，換不了就維持原本的字型
     await call('setFont', slot, font ? font.data : null, font ? font.ps || font.family : null);
+    if (faces[slot]) document.fonts.delete(faces[slot]);
+    faces[slot] = face;
+    if (face) document.fonts.add(face);
     fonts[slot] = font ? { family: font.family, ps: font.ps } : null;
     try {
       const saved = JSON.parse(localStorage.getItem('pdfsign.fonts') || '{}');
@@ -219,7 +251,9 @@
   async function fromLocal(slot, fd) {
     const buf = await (await fd.blob()).arrayBuffer();
     const font = readFont(buf, fd.postscriptName);
-    font.family = fd.family;            // 本機字型清單上的名字（中文字型會是中文名）
+    // 字型檔裡有繁中名稱就用它，否則用清單上顯示的名字
+    if (!/[\u3400-\u9fff]/.test(font.family)) font.family = shown(fd);
+    font.local = [fd.postscriptName, fd.fullName];
     await apply(slot, font);
   }
 
@@ -408,7 +442,7 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
       // 同一個字型家族只留一筆（Regular 優先）
       const seen = new Map();
       all.forEach(f => { if (!seen.has(f.family) || /regular/i.test(f.style)) seen.set(f.family, f); });
-      all = [...seen.values()].sort((a, b) => a.family.localeCompare(b.family, 'zh-Hant'));
+      all = [...seen.values()].sort((a, b) => shown(a).localeCompare(shown(b), 'zh-Hant'));
       paintList();
     } catch {
       all = null;
@@ -434,7 +468,7 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
     const q = search.value.trim().toLowerCase();
     const cur = fonts[mode]?.ps;
     const hits = all
-      .filter(f => !q || f.family.toLowerCase().includes(q) || f.fullName.toLowerCase().includes(q));
+      .filter(f => !q || [f.family, f.fullName, shown(f)].some(n => n.toLowerCase().includes(q)));
     const pinned = hits.filter(f => pinRank(f) < PINNED.length).sort((a, b) => pinRank(a) - pinRank(b));
     const rest = hits.filter(f => pinRank(f) === PINNED.length);
     const group = text => {
@@ -447,7 +481,9 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
       const b = document.createElement('button');
       b.dataset.ps = f.postscriptName;
       if (f.postscriptName === cur) b.className = 'on';
-      const n = document.createElement('span'); n.className = 'fp-name'; n.textContent = f.family;
+      const n = document.createElement('span'); n.className = 'fp-name';
+      n.textContent = shown(f) === f.family ? f.family : `${shown(f)}（${f.family}）`;
+      n.title = f.family;
       const s = document.createElement('span'); s.className = 'fp-sample'; s.textContent = SAMPLE[mode];
       // 預覽直接用系統字型的名字，不用先讀檔
       s.style.fontFamily = `"${f.family.replace(/"/g, '')}", "${f.postscriptName}", serif`;

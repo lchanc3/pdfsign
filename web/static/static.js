@@ -269,6 +269,14 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
 .fp-name { flex:0 0 13rem; font-size:.85rem; color:var(--ink-soft); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .fp-sample { font-size:1.25rem; white-space:nowrap; overflow:hidden; }
 .fp-msg { padding:1.5rem 1.25rem; color:var(--ink-soft); font-size:.9rem; }
+.fp-ask { padding:1.4rem 1.4rem 1.6rem; font-size:.92rem; line-height:1.7; }
+.fp-ask h3 { margin:0 0 .5rem; font-size:1rem; }
+.fp-ask p { margin:0 0 .6rem; }
+.fp-ask .sub { color:var(--ink-faint); font-size:.82rem; }
+/* .fp-list button 是字型清單那一列的樣式，「繼續」要蓋回一般的主要按鈕 */
+.fp-list .fp-ask button { display:inline-block; width:auto; margin-top:.4rem; padding:.45rem 1.4rem;
+  border:1px solid var(--ink); border-radius:3px; background:var(--ink); color:#fff; }
+.fp-list .fp-ask button:hover { background:#000; }
 .fp-group { padding:.45rem 1.25rem .3rem; font-size:.75rem; color:var(--ink-faint); background:#FAFAF9;
             border-bottom:1px solid var(--line); position:sticky; top:0; }
 .fp-foot { padding:.7rem 1.25rem; border-top:1px solid var(--line); display:flex; justify-content:space-between; gap:.5rem; }
@@ -299,7 +307,7 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
     box.innerHTML = `<legend>字型</legend>
       <div class="font-row"><span>中文字型</span><button type="button" data-font-slot="kai"></button></div>
       <div class="font-row"><span>英數字型</span><button type="button" data-font-slot="latin"></button></div>
-      <p class="hint">用這台電腦已安裝的字型，只嵌入用到的字。</p>`;
+      <p class="hint">只會列出這台電腦已安裝的字型</p>`;
     document.querySelector('#settingsExtra').appendChild(box);
 
     // 起始畫面：說明檔案不會上傳；還沒選字型時提醒一下
@@ -381,7 +389,25 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
       listBox.replaceChildren(msg);
       return;
     }
-    msg.textContent = '讀取本機字型中…（瀏覽器會詢問是否允許）';
+    // 還沒允許過的話，先講清楚等一下會跳出什麼、為什麼要按允許，
+    // 不然很多人看到「想要使用您電腦上的字型」會直接按封鎖
+    let st = 'prompt';
+    try { st = (await navigator.permissions.query({ name: 'local-fonts' })).state; } catch {}
+    if (st === 'granted') return listFonts();
+    if (st === 'denied') return showDenied();
+    const ask = document.createElement('div');
+    ask.className = 'fp-ask';
+    ask.innerHTML = `<h3>需要你允許讀取字型</h3>
+      <p>按「繼續」後，瀏覽器會詢問是否讓這個網頁<b>使用您電腦上的字型</b>，請按「<b>允許</b>」，才能列出這台電腦已安裝的字型。</p>
+      <p class="sub">字型只在你的電腦上讀取，用來顯示和嵌入 PDF，不會上傳到任何地方。</p>
+      <button class="primary" type="button">繼續</button>`;
+    // 讀取字型必須由使用者的點擊觸發，所以要等他按「繼續」
+    ask.querySelector('button').onclick = listFonts;
+    listBox.replaceChildren(ask);
+  }
+
+  async function listFonts() {
+    msg.textContent = '讀取本機字型中…';
     listBox.replaceChildren(msg);
     try {
       all = (await queryLocalFonts()).filter(f => /regular|normal|^w3$|^medium$|^book$|^roman$/i.test(f.style) || f.style === '');
@@ -392,9 +418,14 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
       paintList();
     } catch {
       all = null;
-      msg.textContent = '沒有取得讀取本機字型的權限。可以在網址列左邊的網站設定裡允許「字型」，或按「從字型檔選擇…」。';
-      listBox.replaceChildren(msg);
+      showDenied();
     }
+  }
+
+  function showDenied() {
+    msg.innerHTML = '';
+    msg.append('沒有取得讀取字型的權限。可以按網址列左邊的圖示，把「字型」改成允許後重新整理；或按下方「從字型檔選擇…」。');
+    listBox.replaceChildren(msg);
   }
 
   // 常用的排在最上面。認 PostScript 名稱：家族名稱會隨系統語言變（標楷體／DFKai-SB）

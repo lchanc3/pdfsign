@@ -998,6 +998,7 @@ dialog.settings::backdrop { background: rgba(0,0,0,.25); }
   background: #fff;
 }
 .date-custom { margin-top: .4rem; }
+.settings-actions { display: flex; gap: .5rem; }
 .date-preview { font-family: var(--kai); font-size: 1.05rem; margin-top: .3rem; color: var(--ink); }
 .settings-foot {
   padding: .8rem 1.4rem;
@@ -1259,7 +1260,10 @@ dialog.settings::backdrop { background: rgba(0,0,0,.25); }
     </div>
     <div class="settings-foot">
       <button type="button" id="sReset">恢復原始設定</button>
-      <button class="primary" value="save">儲存</button>
+      <span class="settings-actions">
+        <button value="cancel">取消</button>
+        <button class="primary" value="save">儲存</button>
+      </span>
     </div>
   </form>
 </dialog>

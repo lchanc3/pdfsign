@@ -450,15 +450,17 @@ def sign(req: SignRequest):
         base = py + step * (len(lines) - 1)   # 最後一行的基線，日期靠著它擺
 
         def put(text: str, x: float, y: float, size: float) -> None:
-            # 一段一種字型接著寫，下一段從上一段量出來的寬度後面開始
+            # 一段一種字型接著寫，下一段從上一段量出來的寬度後面開始。
+            # x、y 是畫面上看到的位置；頁面設了 /Rotate 時 insert_text 要的是轉回去之前的座標，
+            # 字也要反向轉，畫面上看起來才是正的
             for seg, lat in text_runs(text):
                 alias, buf, path = faces[lat]
                 if buf and (p.page, lat) not in font_ready:
                     page.insert_font(fontname=alias, fontbuffer=buf)
                     font_ready.add((p.page, lat))
-                page.insert_text((x, y), seg, fontname=alias,
-                                 fontfile=None if buf else path,
-                                 fontsize=size, color=(0, 0, 0))
+                page.insert_text(pymupdf.Point(x, y) * page.derotation_matrix, seg,
+                                 fontname=alias, fontfile=None if buf else path,
+                                 fontsize=size, color=(0, 0, 0), rotate=page.rotation)
                 x += (LATIN if lat else FONT).text_length(seg, size)
 
         def put_line(text: str, y: float) -> None:

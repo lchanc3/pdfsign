@@ -214,13 +214,20 @@ def load_rules() -> tuple[list[dict], list[str]]:
 # ---------------------------------------------------------------- 版面
 
 
-def line_chars(line: dict) -> list[tuple]:
-    """把一行攤平成 (字, bbox, origin, 字級)。字級要沿用原文，填進去才不突兀。"""
+def line_chars(line: dict, m: pymupdf.Matrix | None = None) -> list[tuple]:
+    """把一行攤平成 (字, bbox, origin, 字級)。字級要沿用原文，填進去才不突兀。
+
+    m：頁面設了 /Rotate 時把座標換成畫面上看到的方向（rawdict 給的是轉回去之前的）"""
     out = []
     for span in line.get("spans", []):
         size = float(span.get("size", 12.0))
         for c in span.get("chars", []):
-            out.append((norm(c["c"]), c["bbox"], c["origin"], size))
+            box, at = c["bbox"], c["origin"]
+            if m is not None:
+                box = tuple(pymupdf.Rect(box) * m)
+                q = pymupdf.Point(at) * m
+                at = (q.x, q.y)
+            out.append((norm(c["c"]), box, at, size))
     return out
 
 
@@ -247,9 +254,10 @@ def page_rows(page) -> list[list[tuple]]:
     切成好幾段 text object。改用基線分群，標籤和後面的單位字才不會被拆散。
     """
     rows: list[dict] = []
+    m = page.rotation_matrix if page.rotation else None
     for block in page.get_text("rawdict").get("blocks", []):
         for line in block.get("lines", []):
-            chars = line_chars(line)
+            chars = line_chars(line, m)
             if not chars:
                 continue
             ys = sorted(c[2][1] for c in chars)

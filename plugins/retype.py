@@ -478,10 +478,49 @@ def core_substitute() -> Substitute | None:
 # ---------------------------------------------------------------- 分析
 
 
+def texttrace(page) -> list[dict]:
+    """get_texttrace，但座標換成畫面上看到的方向。
+
+    頁面設了 /Rotate（橫式文件、掃描檔常見）時，PyMuPDF 給的是轉回去之前的座標，
+    但畫面、框的位置、page.rect 都是轉過之後的。這裡一次換好，後面全部用畫面座標。"""
+    spans = page.get_texttrace()
+    if not page.rotation:
+        return spans
+    m = page.rotation_matrix
+
+    def pt(p) -> tuple:
+        q = pymupdf.Point(p) * m
+        return (q.x, q.y)
+
+    def rect(r) -> tuple:
+        return tuple(pymupdf.Rect(r) * m)
+
+    for s in spans:
+        dx, dy = s["dir"]
+        s["dir"] = (round(dx * m.a + dy * m.c, 6) + 0.0, round(dx * m.b + dy * m.d, 6) + 0.0)
+        s["bbox"] = rect(s["bbox"])
+        s["chars"] = tuple((c[0], c[1], pt(c[2]), rect(c[3])) for c in s["chars"])
+    return spans
+
+
+def page_ctm(page) -> pymupdf.Matrix:
+    """PDF 內容的座標 → 畫面座標。
+
+    page.transformation_matrix 沒算進 MediaBox 不從 (0,0) 開始的位移，也沒算旋轉，
+    寫新字進內容串流要用完整的那個"""
+    try:
+        mu = pymupdf.mupdf
+        ctm = mu.FzMatrix()
+        mu.pdf_page_transform(mu.pdf_page_from_fz_page(page.this), mu.FzRect(), ctm)
+        return pymupdf.Matrix(ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f)
+    except Exception:
+        return page.transformation_matrix * page.rotation_matrix
+
+
 def census(page) -> Counter:
     """頁面上每個看得見的字（含描邊那一次），用來確認 redaction 拿掉的剛好是要的"""
     out: Counter = Counter()
-    for s in page.get_texttrace():
+    for s in texttrace(page):
         if s["type"] not in (0, 1):
             continue
         for c in s["chars"]:
@@ -548,7 +587,7 @@ class Analysis:
 
     def _runs(self, page, pno: int, seen_w: dict) -> list[dict]:
         rows: dict[tuple, dict] = {}
-        for s in page.get_texttrace():
+        for s in texttrace(page):
             # 0 填色、1 描邊；3 是隱形文字（掃描檔的 OCR 層），看不到就不給改
             if s["type"] not in (0, 1) or not s["chars"]:
                 continue
@@ -602,7 +641,8 @@ class Analysis:
 
         # texttrace 連註解、表單欄位的外觀也算進來，但 redaction 只清得掉頁面內容，
         # 那些字清不掉又會被重寫一次，疊成兩層
-        annots = [a.rect for a in page.annots()] + [w.rect for w in page.widgets()]
+        annots = [a.rect * page.rotation_matrix for a in page.annots()] + \
+                 [w.rect * page.rotation_matrix for w in page.widgets()]
 
         runs = []
         for row in lines:
@@ -912,7 +952,8 @@ def apply(doc, page, an: Analysis, pairs: list, embed: Embedder) -> list[dict]:
 
     before = census(page)
     for run, _, _ in plans:
-        page.add_redact_annot(redact_rect(run))
+        # 註解的座標是轉回去之前的
+        page.add_redact_annot(redact_rect(run) * page.derotation_matrix)
     page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
                           graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
                           text=pymupdf.PDF_REDACT_TEXT_REMOVE)
@@ -928,7 +969,7 @@ def apply(doc, page, an: Analysis, pairs: list, embed: Embedder) -> list[dict]:
     if expected - removed:
         warnings.append("原文沒有完全清掉")
 
-    inv = ~page.transformation_matrix
+    inv = ~page_ctm(page)
     ops = []
     for run, _, plan in plans:
         base = run["chars"][0][2][1]

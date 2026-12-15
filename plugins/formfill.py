@@ -625,6 +625,15 @@ $('#ffAll').onclick = () => {
   toast(n ? '已填入 ' + n + ' 處' : '沒有可填的欄位');
 };
 
+// 規則在瀏覽器裡改過（靜態版的設定畫面）：下次打開重新偵測，開著的話馬上重抓，已填的保留
+document.addEventListener('pdfsign:formfill-rules', async () => {
+  FF.scanned = false;
+  if (!FF.on || !state.doc) return;
+  await scan();
+  FF.hits.forEach(h => { h.done = state.marks.some(m => m.ffHit === h.id); });
+  paint(); count();
+});
+
 document.addEventListener('pdfsign:loaded', () => {
   FF.on = false; FF.scanned = false; FF.hits = [];
   $('#ffOn').checked = false;

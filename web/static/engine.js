@@ -14,7 +14,9 @@ export const RENDER_ZOOM = 2.0;
 export function makeEngine(mupdf) {
   let bytes = null;        // 原始檔案：每次簽都從原檔重開，重簽不會疊兩層
   let view = null;         // 給畫面算圖用的那份，開著重複使用
-  const fonts = { kai: null, latin: null };   // { font: mupdf.Font, data: Uint8Array, name }
+  const fonts = { kai: null, latin: null };   // { font: mupdf.Font, data: Uint8Array, name, label }
+  const beforeSign = [];   // 外掛：fn(doc, extra) 在蓋章前改文件，回傳要一起縮的字型
+  let serial = 0;          // 每開一份新文件就加一，外掛用來判斷快取還能不能用
 
   function open(data) {
     if (view) view.destroy?.();
@@ -33,6 +35,7 @@ export function makeEngine(mupdf) {
       pages.push({ width: round2(x1 - x0), height: round2(y1 - y0) });
     }
     view = doc;
+    serial++;
     return pages;
   }
 
@@ -46,10 +49,10 @@ export function makeEngine(mupdf) {
     return png;
   }
 
-  function setFont(slot, data, name) {
+  function setFont(slot, data, name, label) {
     if (!data) { fonts[slot] = null; return; }
     const buf = new Uint8Array(data);
-    fonts[slot] = { font: new mupdf.Font(name || slot, buf), data: buf, name };
+    fonts[slot] = { font: new mupdf.Font(name || slot, buf), data: buf, name, label: label || name };
   }
 
   function hasGlyph(f, ch) {
@@ -82,17 +85,22 @@ export function makeEngine(mupdf) {
   const width = (text, size) =>
     text ? runs(text).reduce((s, r) => s + runWidth(r.text, r.lat, size), 0) : 0;
 
-  function sign(placements) {
+  function sign(placements, extra = {}) {
     if (!bytes) throw new Error('還沒有開啟文件');
-    if (!placements.length) throw new Error('還沒有放上任何簽章');
-    if (!fonts.kai) throw new Error('還沒有選字型');
+    extra = extra && typeof extra === 'object' ? extra : {};
+    if (!placements.length && !Object.keys(extra).length) throw new Error('還沒有放上任何簽章');
+    if (placements.length && !fonts.kai) throw new Error('還沒有選字型');
 
     const used = new Set();
     for (const p of placements) for (const ch of p.name + p.dateText) if (ch !== '\n' && ch !== '\r') used.add(ch);
     const missing = [...used].filter(ch => !isLatin(ch) && !hasGlyph(fonts.kai, ch) && ch.trim());
-    if (missing.length) throw new Error(`字型「${fonts.kai.name}」沒有這些字：${missing.join('')}`);
+    if (missing.length) throw new Error(`字型「${fonts.kai.label}」沒有這些字：${missing.join('')}`);
 
     const doc = new mupdf.PDFDocument(bytes);
+    // 外掛先動原文（例如修正原文），戳章最後才蓋，才會疊在最上面
+    const trims = [];
+    for (const hook of beforeSign) trims.push(...(hook(doc, extra) || []));
+
     const tag = Math.random().toString(36).slice(2, 8);
     const refs = {};                      // 'kai' | 'latin' → 這份文件裡的字型物件
     const glyphs = { kai: new Map(), latin: new Map() };   // 用到的 gid → 對應的字
@@ -188,14 +196,32 @@ export function makeEngine(mupdf) {
     doc.subsetFonts();
     // subsetFonts 只縮字型本體。addFont 替整套字寫的 ToUnicode 和字寬表（W）還是
     // 全字集的，光標楷體就將近 100 KB，換成只有用到的字
-    for (const slot in refs) trimFont(doc, refs[slot], glyphs[slot], fonts[slot].font);
+    // 外掛嵌的字型可能跟戳章是同一支（addFont 會重用同一個字型物件），同一個物件只縮一次，
+    // 用到的字要合併，不然後縮的會蓋掉先縮的
+    const byObj = new Map();
+    const want = (ref, used, font) => {
+      const k = ref.asIndirect();
+      if (!byObj.has(k)) byObj.set(k, { ref, used: new Map(), font });
+      for (const [g, ch] of used) byObj.get(k).used.set(g, ch);
+    };
+    for (const slot in refs) want(refs[slot], glyphs[slot], fonts[slot].font);
+    for (const t of trims) want(t.ref, t.used, t.font);
+    for (const t of byObj.values()) trimFont(doc, t.ref, t.used, t.font);
     const buf = doc.saveToBuffer('garbage=compact,compress=yes,objstms=yes');
     const result = buf.asUint8Array().slice();
     doc.destroy?.();
     return result;
   }
 
-  return { open, render, setFont, sign, width };
+  return {
+    open, render, setFont, sign, width,
+    // 給外掛用
+    serial: () => serial,
+    getView: () => view,
+    getBytes: () => bytes,
+    getFont: slot => fonts[slot],
+    addBeforeSign: fn => beforeSign.push(fn),
+  };
 }
 
 function trimFont(doc, ref, used, font) {

@@ -15,7 +15,7 @@
     const w = waiting.get(data.id);
     if (!w) return;
     waiting.delete(data.id);
-    data.ok ? w.resolve(data.result) : w.reject(new Error(data.error));
+    data.ok ? w.resolve(data.result) : w.reject(Object.assign(new Error(data.error), { status: data.status }));
   };
   worker.onerror = e => {
     workerFailed = 'PDF 引擎載入失敗' + (e.message ? `：${e.message}` : '');
@@ -82,23 +82,156 @@
                     short: `${y}.${String(m).padStart(2, '0')}.${String(day).padStart(2, '0')}` });
     }
     if (path === '/api/sign') {
-      if (!fonts.kai) {
+      const req = JSON.parse(init.body);
+      // 只改原文、沒蓋章的話不需要字型
+      if (req.placements.length && !fonts.kai) {
         if (typeof openSettings === 'function') openSettings();
         return json({ detail: '請先在設定裡選擇中文字型' }, 400);
       }
-      const req = JSON.parse(init.body);
-      if (req.extra && Object.keys(req.extra).length)
-        return json({ detail: '靜態版還不支援外掛' }, 400);
       try {
-        const pdf = await call('sign', req.placements);
+        const pdf = await call('sign', req.placements, req.extra || {});
         return new Response(new Blob([pdf], { type: 'application/pdf' }));
       } catch (err) {
-        return json({ detail: err.message }, 400);
+        return fail(err);
       }
     }
     if (path.startsWith('/api/doc/')) return json({ ok: true });
+
+    // ---- 外掛：填表
+    if (path.startsWith('/api/formfill/scan/')) {
+      try {
+        const rules = await rulesNow();
+        return json(await call('formfillScan', rules.text, rules.source));
+      } catch (err) {
+        return fail(err);
+      }
+    }
+
+    // ---- 外掛：修正原文
+    if (path.startsWith('/api/retype/runs/')) {
+      try {
+        const { runs, wants } = await call('retypeRuns');
+        // 原字型缺字時要找的替代字型（同名字型、同風格的中文字型），從這台電腦找好送過去
+        await call('retypeFonts', await findSystemFonts(wants));
+        return json({ runs });
+      } catch (err) {
+        return fail(err);
+      }
+    }
+    if (path === '/api/retype/render') {
+      try {
+        return json(await call('retypeRender', JSON.parse(init.body)));
+      } catch (err) {
+        return fail(err);
+      }
+    }
     return realFetch(input, init);
   };
+  const fail = err => json({ detail: err.message }, err.status || 400);
+
+  // ---------------------------------------------------------------- 填表規則
+
+  // 隨網站一起發佈的 formfill.rules.jsonc 是預設值；在設定裡改過的存在這個瀏覽器
+  const RULES_KEY = 'pdfsign.formfill.rules';
+  let defaultRules = null;
+  const defaultRulesReady = realFetch('formfill.rules.jsonc')
+    .then(r => (r.ok ? r.text() : null)).catch(() => null)
+    .then(t => { defaultRules = t; });
+
+  function savedRules() {
+    try { return localStorage.getItem(RULES_KEY); } catch { return null; }
+  }
+
+  async function rulesNow() {
+    const custom = savedRules();
+    if (custom !== null) return { text: custom, source: '設定裡的填表規則' };
+    await defaultRulesReady;
+    return { text: defaultRules, source: 'formfill.rules.jsonc' };
+  }
+
+  // ---------------------------------------------------------------- 修正原文的替代字型
+
+  // 伺服器版會掃系統的字型資料夾；這裡改問瀏覽器（已經允許讀取本機字型才問，不會跳出詢問）
+  let localList = null;
+  async function localFonts() {
+    if (localList) return localList;
+    if (!('queryLocalFonts' in window)) return null;
+    try {
+      const st = await navigator.permissions.query({ name: 'local-fonts' });
+      if (st.state !== 'granted') return null;
+      localList = await queryLocalFonts();
+    } catch {
+      return null;
+    }
+    return localList;
+  }
+
+  const squash = name => name.replace(/[\s\-_,]/g, '').toLowerCase();
+
+  // 給人看的名稱：跟伺服器版一樣，用名稱表裡第一個完整名稱，有台灣繁中的就換成繁中
+  function fullLabel(view, t) {
+    const name = t.name;
+    if (!name) return '';
+    const count = u16(view, name.off + 2), strings = name.off + u16(view, name.off + 4);
+    let label = '';
+    for (let i = 0; i < count; i++) {
+      const r = name.off + 6 + i * 12;
+      const platform = u16(view, r), lang = u16(view, r + 4), nameId = u16(view, r + 6);
+      if (nameId !== 4) continue;
+      const len = u16(view, r + 8), off = strings + u16(view, r + 10);
+      let s = '';
+      if (platform === 3 || platform === 0) for (let k = 0; k < len; k += 2) s += String.fromCharCode(u16(view, off + k));
+      else for (let k = 0; k < len; k++) s += String.fromCharCode(view.getUint8(off + k));
+      if (!label || (platform === 3 && lang === 0x404)) label = s;
+    }
+    return label;
+  }
+
+  // 讀出一支系統字型。只收 TrueType 外框（有 glyf 表）的：CFF 的 CID 字型嵌進 PDF 之後
+  // 字碼不等於字符編號，寫出來會錯字（跟伺服器版一樣的限制）
+  async function loadSystem(fd) {
+    try {
+      const buf = await (await fd.blob()).arrayBuffer();
+      const view = new DataView(buf);
+      let starts = [0];
+      if (tag(view, 0) === 'ttcf') starts = Array.from({ length: u32(view, 8) }, (_, i) => u32(view, 12 + i * 4));
+      const at = starts.find(s => nameOf(view, tables(view, s), 6) === fd.postscriptName) ?? starts[0];
+      const t = tables(view, at);
+      if (!t.glyf || !t.cmap) return null;
+      const data = starts.length > 1 ? extract(buf, at) : buf;
+      return { key: fd.postscriptName, label: fullLabel(view, t) || fd.fullName, data };
+    } catch {
+      return null;
+    }
+  }
+
+  async function findSystemFonts(wants) {
+    const list = await localFonts();
+    const index = new Map();
+    for (const fd of list || []) {
+      for (const n of [fd.family, fd.fullName, fd.postscriptName, LOCAL_NAME[fd.family]]) {
+        if (!n) continue;
+        const k = squash(n);
+        if (!index.has(k)) index.set(k, []);
+        if (!index.get(k).includes(fd)) index.get(k).push(fd);
+      }
+    }
+    const loaded = new Map();     // 同一支字型只讀一次
+    const out = [];
+    for (const names of wants) {
+      let hit = null;
+      for (const n of names) {
+        for (const fd of index.get(squash(n)) || []) {
+          if (!loaded.has(fd.postscriptName)) loaded.set(fd.postscriptName, await loadSystem(fd));
+          hit = loaded.get(fd.postscriptName);
+          if (hit) break;
+        }
+        if (hit) break;
+      }
+      out.push([names, hit]);
+    }
+    return out;
+  }
 
   // 原版會按字向伺服器要子集字型；這裡整支字型已經在記憶體裡了，直接當作都載好
   function loadFont(KAI) {
@@ -234,7 +367,8 @@
       }
     }
     // PDF 引擎也收得下才換，換不了就維持原本的字型
-    await call('setFont', slot, font ? font.data : null, font ? font.ps || font.family : null);
+    await call('setFont', slot, font ? font.data : null, font ? font.ps || font.family : null,
+               font ? font.family : null);
     if (faces[slot]) document.fonts.delete(faces[slot]);
     faces[slot] = face;
     if (face) document.fonts.add(face);
@@ -288,6 +422,15 @@
 .font-row button.missing { border-color: var(--seal); color: var(--seal); }
 .intro-note { margin-top:.4rem; font-size:.8rem; color:var(--ink-faint); }
 .intro-note .warn { color: var(--seal); }
+#settingsExtra .hint { margin:.3rem 0 .6rem; font-size:.78rem; color:var(--ink-faint); }
+.ff-rules textarea { width:100%; box-sizing:border-box; padding:.5rem .6rem; border:1px solid var(--line);
+                     border-radius:3px; font:.76rem/1.55 ui-monospace, Consolas, "Cascadia Mono", monospace;
+                     tab-size:2; resize:vertical; white-space:pre; overflow:auto; }
+.ff-rules-foot { display:flex; align-items:baseline; justify-content:space-between; gap:.75rem;
+                 margin-top:.35rem; font-size:.8rem; }
+.ff-rules-foot span { color:var(--ink-soft); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ff-rules-foot span.bad { color:var(--seal); }
+.ff-rules-foot button { flex-shrink:0; font-size:.8rem; padding:.2rem .6rem; }
 dialog.fp { border:1px solid var(--line); border-radius:6px; padding:0; width:min(560px, 92vw);
             max-height:80vh; box-shadow:0 10px 40px rgba(0,0,0,.2); }
 dialog.fp::backdrop { background: rgba(0,0,0,.25); }
@@ -343,6 +486,7 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
       <div class="font-row"><span>英數字型</span><button type="button" data-font-slot="latin"></button></div>
       <p class="hint">只會列出這台電腦已安裝的字型</p>`;
     document.querySelector('#settingsExtra').appendChild(box);
+    setupRules();
 
     // 起始畫面：說明檔案不會上傳；還沒選字型時提醒一下
     const note = document.createElement('div');
@@ -393,6 +537,73 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
     });
     paintBar();
     restore();
+  }
+
+  // 設定裡的「填表規則」：跟其他設定一樣按「儲存」才生效，「取消」就丟掉
+  function setupRules() {
+    const box = document.createElement('fieldset');
+    box.className = 'ff-rules';
+    box.innerHTML = `<legend>填表規則</legend>
+      <textarea id="sFfRules" rows="10" spellcheck="false" autocomplete="off" wrap="off"
+                aria-label="填表規則" aria-describedby="sFfState"></textarea>
+      <div class="ff-rules-foot"><span id="sFfState" aria-live="polite"></span>
+        <button type="button" id="sFfDefault" hidden>還原預設規則</button></div>
+      <p class="hint">寫法見規則最上面的說明</p>`;
+    document.querySelector('#settingsExtra').appendChild(box);
+    const ta = box.querySelector('textarea');
+    const stateEl = box.querySelector('#sFfState');
+    const resetBtn = box.querySelector('#sFfDefault');
+    let timer = 0, seq = 0;
+
+    async function check() {
+      resetBtn.hidden = ta.value === defaultRules;
+      const mine = ++seq;
+      let r;
+      try { r = await call('formfillCheck', ta.value, '規則'); } catch { return; }
+      if (mine !== seq) return;
+      const bad = r.problems.length > 0;
+      stateEl.classList.toggle('bad', bad);
+      stateEl.textContent = bad
+        ? r.problems[0] + (r.problems.length > 1 ? `（等 ${r.problems.length} 項）` : '')
+        : `${r.rules.length} 條規則：${r.rules.join('、')}`;
+      stateEl.title = r.problems.join('\n');
+    }
+    const later = () => { clearTimeout(timer); timer = setTimeout(check, 250); };
+    ta.addEventListener('input', later);
+    // Tab 鍵插入空白，不要跳到下一個欄位
+    ta.addEventListener('keydown', e => {
+      if (e.key !== 'Tab' || e.shiftKey || e.isComposing) return;
+      e.preventDefault();
+      ta.setRangeText('  ', ta.selectionStart, ta.selectionEnd, 'end');
+      later();
+    });
+    const toDefault = async () => {
+      await defaultRulesReady;
+      ta.value = defaultRules ?? '';
+      check();
+    };
+    resetBtn.onclick = toDefault;
+    document.querySelector('#sReset').addEventListener('click', toDefault);
+
+    // 設定視窗每次打開都從存著的那份開始
+    const dlg = document.querySelector('#settings');
+    new MutationObserver(async () => {
+      if (!dlg.open) return;
+      ta.value = (await rulesNow()).text ?? '';
+      ta.scrollTop = 0;
+      check();
+    }).observe(dlg, { attributes: true, attributeFilter: ['open'] });
+
+    dlg.addEventListener('close', () => {
+      if (dlg.returnValue !== 'save') return;
+      const before = savedRules();
+      try {
+        // 跟預設一樣就不另外存，之後網站更新預設規則時才會跟著更新
+        if (ta.value === defaultRules) localStorage.removeItem(RULES_KEY);
+        else localStorage.setItem(RULES_KEY, ta.value);
+      } catch {}
+      if (savedRules() !== before) document.dispatchEvent(new CustomEvent('pdfsign:formfill-rules'));
+    });
   }
 
   async function choose(fn) {

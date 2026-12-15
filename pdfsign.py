@@ -1654,22 +1654,26 @@ function drawMarks() {
       const step = m.nameSize * LINE_FACTOR;
       const base = y + step * (lines.length - 1);   // 最後一行的基線
       const last = lines[lines.length - 1];
+      // 空白行也要塞全形空白：Chrome 量 bbox 時把沒有字的 <text> 當成 (0,0)，
+      // 選取框會被拉到頁面左上角。只影響畫面，輸出的 PDF 不受影響。
+      const BLANK = '　';
 
       lines.slice(0, -1).forEach((ln, li) => {
         const t = svgText(x, y + step * li, anchor);
-        t.appendChild(span(ln, m.nameSize));
+        t.appendChild(span(ln || BLANK, m.nameSize));
         g.appendChild(t);
       });
 
       if (m.layout === 'inline') {
         // 同一條基線，日期緊接在最後一行之後
+        // 後面有日期時這行就不是空的，不能再塞空白，否則日期會往旁邊偏
         const t = svgText(x, base, anchor);
-        t.appendChild(span(last, m.nameSize));
+        t.appendChild(span(last || (m.dateText ? '' : BLANK), m.nameSize));
         if (m.dateText) t.appendChild(span(m.dateText, m.dateSize));
         g.appendChild(t);
       } else {
         const t1 = svgText(x, base, anchor);
-        t1.appendChild(span(last, m.nameSize));
+        t1.appendChild(span(last || BLANK, m.nameSize));
         g.appendChild(t1);
         if (m.dateText) {
           const t2 = svgText(x, base + m.dateSize + m.gap, anchor);

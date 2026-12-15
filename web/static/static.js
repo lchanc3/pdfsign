@@ -271,12 +271,7 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
 .fp-msg { padding:1.5rem 1.25rem; color:var(--ink-soft); font-size:.9rem; }
 .fp-ask { padding:1.4rem 1.4rem 1.6rem; font-size:.92rem; line-height:1.7; }
 .fp-ask h3 { margin:0 0 .5rem; font-size:1rem; }
-.fp-ask p { margin:0 0 .6rem; }
-.fp-ask .sub { color:var(--ink-faint); font-size:.82rem; }
-/* .fp-list button 是字型清單那一列的樣式，「繼續」要蓋回一般的主要按鈕 */
-.fp-list .fp-ask button { display:inline-block; width:auto; margin-top:.4rem; padding:.45rem 1.4rem;
-  border:1px solid var(--ink); border-radius:3px; background:var(--ink); color:#fff; }
-.fp-list .fp-ask button:hover { background:#000; }
+.fp-ask p { margin:0; color:var(--ink-soft); }
 .fp-group { padding:.45rem 1.25rem .3rem; font-size:.75rem; color:var(--ink-faint); background:#FAFAF9;
             border-bottom:1px solid var(--line); position:sticky; top:0; }
 .fp-foot { padding:.7rem 1.25rem; border-top:1px solid var(--line); display:flex; justify-content:space-between; gap:.5rem; }
@@ -389,26 +384,25 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
       listBox.replaceChildren(msg);
       return;
     }
-    // 還沒允許過的話，先講清楚等一下會跳出什麼、為什麼要按允許，
-    // 不然很多人看到「想要使用您電腦上的字型」會直接按封鎖
     let st = 'prompt';
     try { st = (await navigator.permissions.query({ name: 'local-fonts' })).state; } catch {}
-    if (st === 'granted') return listFonts();
     if (st === 'denied') return showDenied();
-    const ask = document.createElement('div');
-    ask.className = 'fp-ask';
-    ask.innerHTML = `<h3>需要你允許讀取字型</h3>
-      <p>按「繼續」後，瀏覽器會詢問是否讓這個網頁<b>使用您電腦上的字型</b>，請按「<b>允許</b>」，才能列出這台電腦已安裝的字型。</p>
-      <p class="sub">字型只在你的電腦上讀取，用來顯示和嵌入 PDF，不會上傳到任何地方。</p>
-      <button class="primary" type="button">繼續</button>`;
-    // 讀取字型必須由使用者的點擊觸發，所以要等他按「繼續」
-    ask.querySelector('button').onclick = listFonts;
-    listBox.replaceChildren(ask);
+    // 還沒允許過：瀏覽器的詢問跳出來的同時，清單這裡告訴他要按什麼。
+    // 不能等倒數或再按一個鈕才問：讀取字型必須緊接在使用者的點擊之後（Chrome 約 5 秒內）
+    if (st !== 'granted') {
+      const ask = document.createElement('div');
+      ask.className = 'fp-ask';
+      ask.innerHTML = '<h3>請按瀏覽器詢問中的「允許」</h3><p>才能列出這台電腦的字型</p>';
+      listBox.replaceChildren(ask);
+    }
+    listFonts(st !== 'granted');
   }
 
-  async function listFonts() {
-    msg.textContent = '讀取本機字型中…';
-    listBox.replaceChildren(msg);
+  async function listFonts(asking) {
+    if (!asking) {
+      msg.textContent = '讀取本機字型中…';
+      listBox.replaceChildren(msg);
+    }
     try {
       all = (await queryLocalFonts()).filter(f => /regular|normal|^w3$|^medium$|^book$|^roman$/i.test(f.style) || f.style === '');
       // 同一個字型家族只留一筆（Regular 優先）

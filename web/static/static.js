@@ -1,0 +1,420 @@
+// 靜態版的接線：原本前端打給伺服器的 /api/…，在這裡改交給瀏覽器裡的 MuPDF（worker.js）。
+// build.mjs 會把原版前端裡少數幾個呼叫點換成 STATIC.xxx()，其餘介面完全沿用 pdfsign.py 的。
+// 字型不再由伺服器提供：使用者從這台電腦已安裝的字型裡挑（或選一個字型檔）。
+'use strict';
+
+(() => {
+  // ---------------------------------------------------------------- worker
+
+  const worker = new Worker('worker.js', { type: 'module' });
+  const waiting = new Map();
+  let seq = 0;
+  let workerFailed = null;
+  worker.onmessage = ({ data }) => {
+    if (data.ready) return;
+    const w = waiting.get(data.id);
+    if (!w) return;
+    waiting.delete(data.id);
+    data.ok ? w.resolve(data.result) : w.reject(new Error(data.error));
+  };
+  worker.onerror = e => {
+    workerFailed = 'PDF 引擎載入失敗' + (e.message ? `：${e.message}` : '');
+    waiting.forEach(w => w.reject(new Error(workerFailed)));
+    waiting.clear();
+  };
+  const call = (op, ...args) => new Promise((resolve, reject) => {
+    if (workerFailed) return reject(new Error(workerFailed));
+    const id = ++seq;
+    waiting.set(id, { resolve, reject });
+    const transfer = args.filter(a => a instanceof ArrayBuffer);
+    worker.postMessage({ id, op, args }, transfer);
+  });
+
+  // ---------------------------------------------------------------- 原本的 /api
+
+  async function upload(file, onProgress) {
+    onProgress(1);                       // 沒有上傳這回事，直接進「讀取中」
+    try {
+      const pages = await call('open', await file.arrayBuffer());
+      return { ok: true, data: { doc: 'local', name: file.name, pages } };
+    } catch (err) {
+      return { ok: false, data: { detail: err.message } };
+    }
+  }
+
+  // 一次只算一頁，捲得快的時候排在後面、已經捲走的就不算
+  const pageQueue = [];
+  let rendering = false;
+  function page(img, index) {
+    pageQueue.push({ img, index });
+    pump();
+  }
+  async function pump() {
+    if (rendering) return;
+    rendering = true;
+    while (pageQueue.length) {
+      const { img, index } = pageQueue.shift();
+      if (!img.isConnected) continue;
+      try {
+        const png = await call('render', index);
+        if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
+        img.src = URL.createObjectURL(new Blob([png], { type: 'image/png' }));
+      } catch {
+        img.dispatchEvent(new Event('error'));
+      }
+    }
+    rendering = false;
+  }
+
+  const json = (obj, status = 200) =>
+    new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
+
+  const realFetch = window.fetch.bind(window);
+  window.fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+    if (url.origin !== location.origin) return realFetch(input, init);
+    const path = url.pathname.replace(/^.*\/api\//, '/api/');
+
+    if (path === '/api/today') {
+      const d = new Date();
+      const y = d.getFullYear() - 1911, m = d.getMonth() + 1, day = d.getDate();
+      return json({ roc: `民國${y}年${m}月${day}日`,
+                    short: `${y}.${String(m).padStart(2, '0')}.${String(day).padStart(2, '0')}` });
+    }
+    if (path === '/api/sign') {
+      if (!fonts.kai) {
+        openPicker('kai');
+        return json({ detail: '請先選擇中文字型' }, 400);
+      }
+      const req = JSON.parse(init.body);
+      if (req.extra && Object.keys(req.extra).length)
+        return json({ detail: '靜態版還不支援外掛' }, 400);
+      try {
+        const pdf = await call('sign', req.placements);
+        return new Response(new Blob([pdf], { type: 'application/pdf' }));
+      } catch (err) {
+        return json({ detail: err.message }, 400);
+      }
+    }
+    if (path.startsWith('/api/doc/')) return json({ ok: true });
+    return realFetch(input, init);
+  };
+
+  // 原版會按字向伺服器要子集字型；這裡整支字型已經在記憶體裡了，直接當作都載好
+  function loadFont(KAI) {
+    KAI.queue.forEach(ch => KAI.loaded.add(ch));
+    KAI.queue.clear();
+    return true;
+  }
+
+  // ---------------------------------------------------------------- 字型檔處理
+
+  const u16 = (v, o) => v.getUint16(o);
+  const u32 = (v, o) => v.getUint32(o);
+  const tag = (v, o) => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
+
+  function tables(view, at) {
+    const out = {};
+    const n = u16(view, at + 4);
+    for (let i = 0; i < n; i++) {
+      const r = at + 12 + i * 16;
+      out[tag(view, r)] = { sum: u32(view, r + 4), off: u32(view, r + 8), len: u32(view, r + 12) };
+    }
+    return out;
+  }
+
+  function nameOf(view, t, id) {
+    const name = t.name;
+    if (!name) return '';
+    const count = u16(view, name.off + 2), strings = name.off + u16(view, name.off + 4);
+    let mac = '';
+    for (let i = 0; i < count; i++) {
+      const r = name.off + 6 + i * 12;
+      const platform = u16(view, r), nameId = u16(view, r + 6);
+      if (nameId !== id) continue;
+      const len = u16(view, r + 8), off = strings + u16(view, r + 10);
+      if (platform === 3 || platform === 0) {
+        let s = '';
+        for (let k = 0; k < len; k += 2) s += String.fromCharCode(u16(view, off + k));
+        return s;
+      }
+      if (platform === 1 && !mac) for (let k = 0; k < len; k++) mac += String.fromCharCode(view.getUint8(off + k));
+    }
+    return mac;
+  }
+
+  // TTC（一個檔案裡好幾支字型，例如細明體、微軟正黑體）拆出其中一支，變成一般的 TTF
+  function extract(buf, at) {
+    const view = new DataView(buf);
+    const t = tables(view, at);
+    const names = Object.keys(t).sort();
+    const head = 12 + names.length * 16;
+    let size = head;
+    names.forEach(n => { size += (t[n].len + 3) & ~3; });
+    const out = new Uint8Array(size);
+    const ov = new DataView(out.buffer);
+    ov.setUint32(0, u32(view, at));
+    ov.setUint16(4, names.length);
+    let pow = 1, log = 0;
+    while (pow * 2 <= names.length) { pow *= 2; log++; }
+    ov.setUint16(6, pow * 16); ov.setUint16(8, log); ov.setUint16(10, names.length * 16 - pow * 16);
+    let pos = head;
+    names.forEach((n, i) => {
+      const r = 12 + i * 16;
+      for (let k = 0; k < 4; k++) ov.setUint8(r + k, n.charCodeAt(k));
+      ov.setUint32(r + 4, t[n].sum); ov.setUint32(r + 8, pos); ov.setUint32(r + 12, t[n].len);
+      out.set(new Uint8Array(buf, t[n].off, t[n].len), pos);
+      pos += (t[n].len + 3) & ~3;
+    });
+    return out.buffer;
+  }
+
+  // 拿到字型檔的位元組 → { data（單一字型的 TTF/OTF）, family, ps }
+  function readFont(buf, wantPs) {
+    const view = new DataView(buf);
+    let starts = [0];
+    if (tag(view, 0) === 'ttcf') {
+      const n = u32(view, 8);
+      starts = Array.from({ length: n }, (_, i) => u32(view, 12 + i * 4));
+    }
+    const faces = starts.map(at => {
+      const t = tables(view, at);
+      return { at, t, ps: nameOf(view, t, 6), family: nameOf(view, t, 1), fsType: t['OS/2'] ? u16(view, t['OS/2'].off + 8) : 0 };
+    });
+    const face = faces.find(f => wantPs && f.ps === wantPs) || faces[0];
+    if (!face.t.cmap || !(face.t.glyf || face.t['CFF '])) throw new Error('看不懂這個字型檔');
+    // OS/2 fsType 的「限制授權」：字型廠不允許嵌入文件，硬嵌會違反授權
+    if ((face.fsType & 0x000F) === 0x0002) throw new Error(`「${face.family}」的授權不允許嵌入 PDF`);
+    const data = starts.length > 1 ? extract(buf, face.at) : buf;
+    return { data, family: face.family, ps: face.ps };
+  }
+
+  // ---------------------------------------------------------------- 套用字型
+
+  const fonts = { kai: null, latin: null };       // { family, ps }
+  const faces = { kai: null, latin: null };       // 畫面上用的 FontFace
+  const CSS_NAME = { kai: 'TWKai', latin: 'PdfsignLatin' };   // 原版 --kai 變數裡的名字
+
+  async function apply(slot, font) {
+    if (faces[slot]) { document.fonts.delete(faces[slot]); faces[slot] = null; }
+    if (font) {
+      // 畫面跟 PDF 用同一份位元組，字寬才會一模一樣
+      const face = new FontFace(CSS_NAME[slot], font.data.slice(0),
+                                slot === 'latin' ? { unicodeRange: 'U+20-24F' } : {});
+      await face.load();
+      document.fonts.add(face);
+      faces[slot] = face;
+    }
+    await call('setFont', slot, font ? font.data : null, font ? font.ps || font.family : null);
+    fonts[slot] = font ? { family: font.family, ps: font.ps } : null;
+    try {
+      const saved = JSON.parse(localStorage.getItem('pdfsign.fonts') || '{}');
+      saved[slot] = fonts[slot];
+      localStorage.setItem('pdfsign.fonts', JSON.stringify(saved));
+    } catch {}
+    paintBar();
+    if (typeof drawMarks === 'function') drawMarks();
+  }
+
+  async function fromLocal(slot, fd) {
+    const buf = await (await fd.blob()).arrayBuffer();
+    const font = readFont(buf, fd.postscriptName);
+    font.family = fd.family;            // 本機字型清單上的名字（中文字型會是中文名）
+    await apply(slot, font);
+  }
+
+  async function fromFile(slot, file) {
+    await apply(slot, readFont(await file.arrayBuffer()));
+  }
+
+  // 上次選的字型：這個網站已經被允許讀本機字型的話，開頁面就自動套上
+  async function restore() {
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem('pdfsign.fonts') || '{}'); } catch { return; }
+    if (!saved.kai && !saved.latin) return;
+    if (!('queryLocalFonts' in window)) return;
+    try {
+      const st = await navigator.permissions.query({ name: 'local-fonts' });
+      if (st.state !== 'granted') return;
+      const list = await queryLocalFonts();
+      for (const slot of ['kai', 'latin']) {
+        const want = saved[slot];
+        const fd = want && list.find(f => f.postscriptName === want.ps);
+        if (fd) await fromLocal(slot, fd).catch(() => {});
+      }
+    } catch {}
+  }
+
+  // ---------------------------------------------------------------- 介面
+
+  const css = `
+.font-bar { padding:.65rem 1.25rem; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:.7rem; }
+.font-bar .chips button { font-family: inherit; font-size:.85rem; }
+.font-bar .chips button.missing { border-color: var(--seal); color: var(--seal); }
+.intro-font { margin-top:1.1rem; font-size:.85rem; color:var(--ink-soft); }
+.intro-font button { padding:.2rem .6rem; font-size:.85rem; margin-left:.3rem; }
+.local-note { margin-top:.6rem; font-size:.8rem; color:var(--ink-faint); }
+dialog.fp { border:1px solid var(--line); border-radius:6px; padding:0; width:min(560px, 92vw);
+            max-height:80vh; box-shadow:0 10px 40px rgba(0,0,0,.2); }
+dialog.fp::backdrop { background: rgba(0,0,0,.25); }
+.fp-head { padding:1rem 1.25rem .6rem; border-bottom:1px solid var(--line); }
+.fp-head h2 { margin:0 0 .6rem; font-size:1rem; }
+.fp-tools { display:flex; gap:.5rem; }
+.fp-tools input { flex:1; padding:.4rem .6rem; border:1px solid var(--line); border-radius:3px; }
+.fp-list { overflow:auto; max-height:52vh; }
+.fp-list button { display:flex; width:100%; border:0; border-bottom:1px solid var(--line); border-radius:0;
+                  text-align:left; padding:.55rem 1.25rem; gap:1rem; align-items:baseline; background:none; }
+.fp-list button:hover { background:#F5F6F4; }
+.fp-list button.on { background: var(--seal-wash); }
+.fp-name { flex:0 0 13rem; font-size:.85rem; color:var(--ink-soft); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.fp-sample { font-size:1.25rem; white-space:nowrap; overflow:hidden; }
+.fp-msg { padding:1.5rem 1.25rem; color:var(--ink-soft); font-size:.9rem; }
+.fp-foot { padding:.7rem 1.25rem; border-top:1px solid var(--line); display:flex; justify-content:space-between; gap:.5rem; }
+`;
+
+  const SAMPLE = { kai: '姓名 民國115年12月15日', latin: 'AD 115/12/15 Abc' };
+  const LABEL = { kai: '中文字型', latin: '英數字型' };
+  let dialog, listBox, search, msg, mode = 'kai', all = null;
+
+  function paintBar() {
+    document.querySelectorAll('[data-font-slot]').forEach(b => {
+      const slot = b.dataset.fontSlot;
+      const f = fonts[slot];
+      b.textContent = `${LABEL[slot]}：` + (f ? f.family : slot === 'latin' ? '同中文' : '未選擇');
+      b.classList.toggle('missing', slot === 'kai' && !f);
+    });
+  }
+
+  function setup() {
+    const style = document.createElement('style');
+    style.textContent = css;
+    document.head.appendChild(style);
+
+    // 側欄：放在「下一個蓋上」上面
+    const bar = document.createElement('div');
+    bar.className = 'font-bar';
+    bar.innerHTML = `<span class="presets-hint">字型</span>
+      <div class="chips"><button data-font-slot="kai"></button><button data-font-slot="latin"></button></div>`;
+    document.querySelector('.presets').before(bar);
+
+    // 起始畫面：開檔前就能先挑好
+    const intro = document.createElement('div');
+    intro.className = 'intro-font';
+    intro.innerHTML = `<button data-font-slot="kai"></button><button data-font-slot="latin"></button>
+      <div class="local-note">檔案只在你的瀏覽器裡處理，不會上傳</div>`;
+    document.querySelector('#drop').after(intro);
+
+    document.addEventListener('click', e => {
+      const b = e.target.closest('[data-font-slot]');
+      if (b) openPicker(b.dataset.fontSlot);
+    });
+
+    dialog = document.createElement('dialog');
+    dialog.className = 'fp';
+    dialog.innerHTML = `
+      <div class="fp-head"><h2></h2>
+        <div class="fp-tools"><input type="search" placeholder="搜尋字型名稱"></div></div>
+      <div class="fp-list"></div>
+      <div class="fp-foot">
+        <span><button data-act="file">從字型檔選擇…</button>
+              <button data-act="same" hidden>同中文字型</button></span>
+        <button data-act="close">關閉</button></div>
+      <input type="file" accept=".ttf,.otf,.ttc" hidden>`;
+    document.body.appendChild(dialog);
+    listBox = dialog.querySelector('.fp-list');
+    search = dialog.querySelector('input[type=search]');
+    msg = document.createElement('div');
+    msg.className = 'fp-msg';
+    search.oninput = paintList;
+    const fileInput = dialog.querySelector('input[type=file]');
+    fileInput.onchange = async () => {
+      const f = fileInput.files[0];
+      fileInput.value = '';
+      if (!f) return;
+      await choose(() => fromFile(mode, f));
+    };
+    dialog.addEventListener('click', async e => {
+      const act = e.target.closest('[data-act]')?.dataset.act;
+      if (act === 'close') dialog.close();
+      if (act === 'file') fileInput.click();
+      if (act === 'same') await choose(() => apply('latin', null));
+      const row = e.target.closest('[data-ps]');
+      if (row) {
+        const fd = all.find(f => f.postscriptName === row.dataset.ps);
+        await choose(() => fromLocal(mode, fd));
+      }
+    });
+    paintBar();
+    restore();
+  }
+
+  async function choose(fn) {
+    listBox.style.opacity = .5;
+    try {
+      await fn();
+      dialog.close();
+    } catch (err) {
+      toastMsg(err.message || '這個字型不能用');
+    } finally {
+      listBox.style.opacity = '';
+    }
+  }
+
+  function toastMsg(text) {
+    if (typeof toast === 'function') toast(text); else alert(text);
+  }
+
+  async function openPicker(slot) {
+    mode = slot;
+    dialog.querySelector('h2').textContent = '選擇' + LABEL[slot];
+    dialog.querySelector('[data-act=same]').hidden = slot !== 'latin';
+    search.value = '';
+    if (!dialog.open) dialog.showModal();
+    if (all) return paintList();
+    if (!('queryLocalFonts' in window)) {
+      msg.textContent = '這個瀏覽器不能列出本機字型（Chrome、Edge 才可以）。請按「從字型檔選擇…」，例如 C:\\Windows\\Fonts\\kaiu.ttf。';
+      listBox.replaceChildren(msg);
+      return;
+    }
+    msg.textContent = '讀取本機字型中…（瀏覽器會詢問是否允許）';
+    listBox.replaceChildren(msg);
+    try {
+      all = (await queryLocalFonts()).filter(f => /regular|normal|^w3$|^medium$|^book$|^roman$/i.test(f.style) || f.style === '');
+      // 同一個字型家族只留一筆（Regular 優先）
+      const seen = new Map();
+      all.forEach(f => { if (!seen.has(f.family) || /regular/i.test(f.style)) seen.set(f.family, f); });
+      all = [...seen.values()].sort((a, b) => a.family.localeCompare(b.family, 'zh-Hant'));
+      paintList();
+    } catch {
+      all = null;
+      msg.textContent = '沒有取得讀取本機字型的權限。可以在網址列左邊的網站設定裡允許「字型」，或按「從字型檔選擇…」。';
+      listBox.replaceChildren(msg);
+    }
+  }
+
+  function paintList() {
+    if (!all) return;
+    const q = search.value.trim().toLowerCase();
+    const cur = fonts[mode]?.ps;
+    const rows = all
+      .filter(f => !q || f.family.toLowerCase().includes(q) || f.fullName.toLowerCase().includes(q))
+      .slice(0, 400)
+      .map(f => {
+        const b = document.createElement('button');
+        b.dataset.ps = f.postscriptName;
+        if (f.postscriptName === cur) b.className = 'on';
+        const n = document.createElement('span'); n.className = 'fp-name'; n.textContent = f.family;
+        const s = document.createElement('span'); s.className = 'fp-sample'; s.textContent = SAMPLE[mode];
+        // 預覽直接用系統字型的名字，不用先讀檔
+        s.style.fontFamily = `"${f.family.replace(/"/g, '')}", "${f.postscriptName}", serif`;
+        b.append(n, s);
+        return b;
+      });
+    if (!rows.length) { msg.textContent = '找不到符合的字型'; rows.push(msg); }
+    listBox.replaceChildren(...rows);
+  }
+
+  window.STATIC = { upload, page, loadFont };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup);
+  else setup();
+})();

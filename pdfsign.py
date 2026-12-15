@@ -1188,7 +1188,7 @@ dialog.settings::backdrop { background: rgba(0,0,0,.25); }
   <form method="dialog">
     <div class="settings-head">
       <h2 id="settingsTitle">預設值</h2>
-      <p>存在這個瀏覽器裡，下次打開還在。只影響之後蓋上的，已經蓋上的不會變。</p>
+      <p>設定會儲存在這個瀏覽器中</p>
     </div>
     <div class="settings-body">
       <fieldset>
@@ -1203,7 +1203,7 @@ dialog.settings::backdrop { background: rgba(0,0,0,.25); }
           <input type="text" class="date-custom" id="sDateCustom" autocomplete="off" spellcheck="false"
                  placeholder="yyy/mm/dd" hidden>
           <p class="hint" id="sDateHint" hidden>yyy＝民國年　yyyy＝西元年　mm、dd＝補零的月、日　m、d＝不補零</p>
-          <div class="date-preview" id="sDatePreview"></div>
+          <div class="date-preview" id="sDatePreview" hidden></div>
         </div>
         <div class="pair">
           <div class="field">
@@ -1259,7 +1259,7 @@ dialog.settings::backdrop { background: rgba(0,0,0,.25); }
     </div>
     <div class="settings-foot">
       <button type="button" id="sReset">恢復原始設定</button>
-      <button class="primary" value="done">完成</button>
+      <button class="primary" value="save">儲存</button>
     </div>
   </form>
 </dialog>
@@ -1685,25 +1685,27 @@ applySettings();
 DATE_FORMATS.forEach(f => $('#sDateFmt').add(new Option(formatDate(f), f)));
 $('#sDateFmt').add(new Option('自訂…', ''));
 
+// 對話框裡改的先放在草稿，按「儲存」才寫進瀏覽器、套用到之後蓋的；按 Esc 關掉就不算
+let draft = null;
+const copy = o => JSON.parse(JSON.stringify(o));
+
 function openSettings() {
-  const fmt = state.settings.sign.dateFormat;
+  draft = copy(state.settings);
+  const fmt = draft.sign.dateFormat;
   $('#sDateFmt').value = DATE_FORMATS.includes(fmt) ? fmt : '';
   paintSettings();
+  $('#settings').returnValue = '';
   $('#settings').showModal();
 }
 
 function getSet(path) {
   const [kind, key] = path.split('.');
-  return state.settings[kind][key];
+  return draft[kind][key];
 }
 
 function changeSetting(path, value) {
   const [kind, key] = path.split('.');
-  state.settings[kind][key] = value;
-  saveSettings();
-  applySettings();
-  renderChips();
-  refreshFont();
+  draft[kind][key] = value;
   paintSettings();
 }
 
@@ -1717,14 +1719,16 @@ function paintSettings() {
     const v = getSet(seg.dataset.set);
     seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
   });
-  const fmt = state.settings.sign.dateFormat;
+  // 選單本身就顯示今天的樣子，只有自訂格式才需要另外預覽
+  const fmt = draft.sign.dateFormat;
   const sel = $('#sDateFmt');
   const custom = !DATE_FORMATS.includes(fmt) || sel.value === '';
   sel.value = custom ? '' : fmt;
   $('#sDateCustom').hidden = !custom;
   $('#sDateHint').hidden = !custom;
+  $('#sDatePreview').hidden = !custom;
   if (custom && document.activeElement !== $('#sDateCustom')) $('#sDateCustom').value = fmt;
-  $('#sDatePreview').textContent = '今天會是：' + formatDate(fmt);
+  $('#sDatePreview').textContent = '預覽：' + formatDate(fmt);
 }
 
 document.querySelectorAll('[data-open-settings]').forEach(b => b.onclick = openSettings);
@@ -1743,14 +1747,21 @@ $('#sDateFmt').onchange = e => {
 };
 $('#sDateCustom').oninput = e => changeSetting('sign.dateFormat', e.target.value);
 $('#sReset').onclick = () => {
-  state.settings = JSON.parse(JSON.stringify(SETTINGS_DEFAULT));
+  draft = copy(SETTINGS_DEFAULT);
   $('#sDateFmt').value = SETTINGS_DEFAULT.sign.dateFormat;
-  saveSettings();
-  applySettings();
-  renderChips();
-  refreshFont();
   paintSettings();
 };
+$('#settings').addEventListener('close', () => {
+  if ($('#settings').returnValue === 'save' && draft) {
+    state.settings = draft;
+    saveSettings();
+    applySettings();
+    renderChips();
+    refreshFont();
+    toast('已儲存設定');
+  }
+  draft = null;
+});
 
 function renderChips() {
   const box = $('#chips');

@@ -953,6 +953,72 @@ body.mode-on .empty { display: none; }
 .panel-head {
   padding: 1.1rem 1.25rem .9rem;
   border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+}
+.panel-head > div { flex: 1; min-width: 0; }
+.panel-head .open-settings {
+  flex-shrink: 0;
+  width: 2rem; height: 2rem;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-color: transparent;
+  background: none;
+  color: var(--ink-soft);
+}
+.panel-head .open-settings:hover:not(:disabled) { border-color: var(--line); color: var(--ink); }
+.panel-head .open-settings svg { width: 18px; height: 18px; }
+
+/* ---------- 預設值設定 ---------- */
+
+.intro-settings {
+  margin-top: 1rem;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font-size: .85rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.intro-settings:hover:not(:disabled) { background: none; color: var(--ink); }
+
+dialog.settings {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0;
+  width: min(520px, 94vw);
+  max-height: 90vh;
+  box-shadow: 0 10px 40px rgba(0,0,0,.2);
+  color: var(--ink);
+  overflow: hidden;            /* 只讓中間那段捲，標題和按鈕固定 */
+}
+dialog.settings::backdrop { background: rgba(0,0,0,.25); }
+.settings form { display: flex; flex-direction: column; max-height: 90vh; }
+.settings-head { padding: 1.1rem 1.4rem .8rem; border-bottom: 1px solid var(--line); }
+.settings-head h2 { margin: 0; font-size: 1.05rem; }
+.settings-head p { margin: .25rem 0 0; font-size: .8rem; color: var(--ink-faint); }
+.settings-body { overflow-y: auto; padding: .4rem 1.4rem; }
+.settings fieldset { border: 0; border-bottom: 1px solid var(--line); margin: 0; padding: .9rem 0 .3rem; }
+.settings fieldset:last-of-type { border-bottom: 0; }
+.settings legend { padding: 0; font-weight: 600; font-size: .92rem; margin-bottom: .6rem; }
+.settings select {
+  width: 100%;
+  padding: .42rem .5rem;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: #fff;
+}
+.date-custom { margin-top: .4rem; }
+.settings-actions { display: flex; gap: .5rem; }
+.date-preview { font-family: var(--kai); font-size: 1.05rem; margin-top: .3rem; color: var(--ink); }
+.settings-foot {
+  padding: .8rem 1.4rem;
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+  gap: .5rem;
 }
 .doc-name {
   font-weight: 600;
@@ -1062,14 +1128,24 @@ body.mode-on .empty { display: none; }
           <div class="up-track"><div class="up-bar" id="upBar"></div></div>
         </div>
       </div>
+      <button class="intro-settings" data-open-settings>預設值設定</button>
     </div>
   </main>
   <button class="load-all" id="loadAll" hidden>載入全部頁面</button>
 
   <aside class="panel" id="panel" hidden>
     <div class="panel-head">
-      <div class="doc-name" id="docName"></div>
-      <div class="doc-meta" id="docMeta"></div>
+      <div>
+        <div class="doc-name" id="docName"></div>
+        <div class="doc-meta" id="docMeta"></div>
+      </div>
+      <button class="open-settings" data-open-settings title="設定" aria-label="設定">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+      </button>
     </div>
     <div class="presets">
       <span class="presets-hint">下一個蓋上</span>
@@ -1128,36 +1204,171 @@ body.mode-on .empty { display: none; }
 
 <input type="file" id="file" accept="application/pdf" hidden>
 
+<dialog class="settings" id="settings" aria-labelledby="settingsTitle">
+  <form method="dialog">
+    <div class="settings-head">
+      <h2 id="settingsTitle">預設值</h2>
+      <p>設定會儲存在這個瀏覽器中</p>
+    </div>
+    <div class="settings-body">
+      <fieldset>
+        <legend>簽名</legend>
+        <div class="field">
+          <label for="sSignName">姓名</label>
+          <input type="text" id="sSignName" data-set="sign.name" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="sDateFmt">日期格式</label>
+          <select id="sDateFmt"></select>
+          <input type="text" class="date-custom" id="sDateCustom" autocomplete="off" spellcheck="false"
+                 placeholder="yyy/mm/dd" hidden>
+          <p class="hint" id="sDateHint" hidden>yyy＝民國年　yyyy＝西元年　mm、dd＝補零的月、日　m、d＝不補零</p>
+          <div class="date-preview" id="sDatePreview" hidden></div>
+        </div>
+        <div class="pair">
+          <div class="field">
+            <label>對齊</label>
+            <div class="seg" role="group" data-set="sign.align">
+              <button type="button" data-v="left">左緣</button>
+              <button type="button" data-v="center">置中</button>
+              <button type="button" data-v="right">右緣</button>
+            </div>
+          </div>
+          <div class="field">
+            <label>日期位置</label>
+            <div class="seg" role="group" data-set="sign.layout">
+              <button type="button" data-v="stack">下方</button>
+              <button type="button" data-v="inline">同行</button>
+            </div>
+          </div>
+        </div>
+        <div class="pair">
+          <div class="field">
+            <label for="sSignNS">姓名大小 <span class="size-val" data-val="sign.nameSize"></span></label>
+            <input type="range" id="sSignNS" min="10" max="48" step="1" data-set="sign.nameSize">
+          </div>
+          <div class="field">
+            <label for="sSignDS">日期大小 <span class="size-val" data-val="sign.dateSize"></span></label>
+            <input type="range" id="sSignDS" min="7" max="28" step="1" data-set="sign.dateSize">
+          </div>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>文字</legend>
+        <div class="field">
+          <label for="sText">內容</label>
+          <textarea id="sText" rows="2" data-set="text.name" autocomplete="off" spellcheck="false"></textarea>
+        </div>
+        <div class="pair">
+          <div class="field">
+            <label>對齊</label>
+            <div class="seg" role="group" data-set="text.align">
+              <button type="button" data-v="left">左緣</button>
+              <button type="button" data-v="center">置中</button>
+              <button type="button" data-v="right">右緣</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="sTextNS">文字大小 <span class="size-val" data-val="text.nameSize"></span></label>
+            <input type="range" id="sTextNS" min="10" max="48" step="1" data-set="text.nameSize">
+          </div>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>輸出</legend>
+        <div class="field">
+          <label for="sSuffix">檔名後面加上</label>
+          <input type="text" id="sSuffix" data-set="output.suffix" autocomplete="off" spellcheck="false">
+          <p class="hint" id="sSuffixEg"></p>
+        </div>
+      </fieldset>
+      <!-- 外掛或靜態版要加自己的設定，放進這裡 -->
+      <div id="settingsExtra"></div>
+    </div>
+    <div class="settings-foot">
+      <button type="button" id="sReset">恢復原始設定</button>
+      <span class="settings-actions">
+        <button value="cancel">取消</button>
+        <button class="primary" value="save">儲存</button>
+      </span>
+    </div>
+  </form>
+</dialog>
+
 <script>
 const $ = s => document.querySelector(s);
 
-// 版面（大小、對齊、日期在下方或同行）簽名與文字各記各的，存在瀏覽器裡，
-// 重新整理、換一份檔案都沿用上次的
+// 預設值（「設定」裡改的）：簽名與文字各一組，存在瀏覽器裡，重新整理、換檔案都沿用。
+// 蓋上之後在側欄改大小、對齊，只影響這次接下來蓋的，不會改到預設值
 const STYLE_KEYS = ['nameSize','dateSize','gap','align','layout'];
-const STYLE_DEFAULT = {
-  sign: { nameSize: 22, dateSize: 12, gap: 6, align: 'center', layout: 'stack' },
-  text: { nameSize: 20, dateSize: 12, gap: 6, align: 'center', layout: 'stack' }
+const SETTINGS_DEFAULT = {
+  sign: { name: '', dateFormat: '民國yyy年m月d日',
+          nameSize: 22, dateSize: 12, gap: 6, align: 'center', layout: 'stack' },
+  text: { name: '無關',
+          nameSize: 20, dateSize: 12, gap: 6, align: 'center', layout: 'stack' },
+  output: { suffix: '-已簽' }     // 下載檔名＝原檔名＋這段＋.pdf
 };
-function loadStyles() {
-  let saved = {};
-  try { saved = JSON.parse(localStorage.getItem('pdfsign.style')) || {}; } catch {}
+
+// 下載的檔名：檔名不能有的字元換成底線
+function outputName(original) {
+  const base = (original || 'document').replace(/\.pdf$/i, '');
+  const suffix = String(state.settings.output.suffix || '').replace(/[\\/:*?"<>|]/g, '_');
+  return base + suffix + '.pdf';
+}
+const DATE_FORMATS = ['民國yyy年m月d日', 'yyy/mm/dd', 'yyy.mm.dd', 'yyymmdd',
+                      'yyyy/mm/dd', 'yyyy-mm-dd'];
+
+function loadSettings() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem('pdfsign.settings')); } catch {}
+  // 舊版只記版面（pdfsign.style），搬過來當預設值
+  if (!saved) try { saved = JSON.parse(localStorage.getItem('pdfsign.style')); } catch {}
   const out = {};
-  for (const kind in STYLE_DEFAULT) {
-    out[kind] = { ...STYLE_DEFAULT[kind] };
-    STYLE_KEYS.forEach(k => {
-      if (saved[kind] && typeof saved[kind][k] === typeof out[kind][k]) out[kind][k] = saved[kind][k];
-    });
+  for (const kind in SETTINGS_DEFAULT) {
+    out[kind] = { ...SETTINGS_DEFAULT[kind] };
+    for (const k in out[kind]) {
+      const v = saved && saved[kind] && saved[kind][k];
+      if (typeof v === typeof out[kind][k]) out[kind][k] = v;
+    }
   }
   return out;
 }
 
+function saveSettings() {
+  try { localStorage.setItem('pdfsign.settings', JSON.stringify(state.settings)); } catch {}
+}
+
+// 日期用瀏覽器的時間算：伺服器的時區不一定是台灣（容器常是 UTC，早上八點前會差一天）
+function formatDate(fmt, d = new Date()) {
+  const y = d.getFullYear(), m = d.getMonth() + 1, day = d.getDate();
+  const two = n => String(n).padStart(2, '0');
+  const map = { yyyy: y, yyy: y - 1911, mm: two(m), m, dd: two(day), d: day };
+  return String(fmt).replace(/yyyy|yyy|mm|m|dd|d/g, t => map[t]);
+}
+
+function styleOf(set) {
+  const out = {};
+  STYLE_KEYS.forEach(k => out[k] = set[k]);
+  return out;
+}
+
 const state = {
-  doc: null, pages: [], marks: [], sel: -1, roc: '', preset: 'sign', dragging: false,
-  // 簽名與自由文字各記各的，切換模式時不會互相蓋掉；簽名的日期改過也記著
-  signName: '', signDate: '', freeText: '無關',
-  style: loadStyles()
+  doc: null, pages: [], marks: [], sel: -1, preset: 'sign', dragging: false,
+  settings: loadSettings(), tpl: {}
 };
-state.tpl = { kind: 'sign', name: '', dateText: '', ...state.style.sign };
+
+// 從預設值重新帶出「下一個要蓋的」：姓名、日期、文字內容、版面
+function applySettings() {
+  const s = state.settings;
+  // 簽名與自由文字各記各的，切換模式時不會互相蓋掉；簽名的日期改過也記著
+  state.signName = s.sign.name;
+  state.signDate = formatDate(s.sign.dateFormat);
+  state.freeText = s.text.name;
+  state.style = { sign: styleOf(s.sign), text: styleOf(s.text) };
+  const p = PRESETS.find(p => p.id === (state.preset || 'sign'));
+  state.preset = p.id;
+  state.tpl = { ...state.tpl, ...p.make() };
+}
 
 // 換行的行距倍率，跟後端的 LINE_FACTOR 必須一致
 const LINE_FACTOR = 1.3;
@@ -1267,10 +1478,8 @@ async function load(file) {
   state.marks = [];
   state.sel = -1;
 
-  const t = await (await fetch('/api/today')).json();
-  state.roc = t.roc;
-  state.signDate = t.roc;
-  state.tpl.dateText = t.roc;
+  // 隔天才又開一份檔案的話，日期要是當天的
+  applySettings();
   renderChips();
 
   $('#docName').textContent = data.name;
@@ -1507,6 +1716,107 @@ const PRESETS = [
       kind: 'text', name: state.freeText, dateText: '',
       ...state.style.text }) }
 ];
+applySettings();
+
+// ---------- 預設值設定 ----------
+
+// 選單裡每一種格式直接顯示今天的樣子
+DATE_FORMATS.forEach(f => $('#sDateFmt').add(new Option(formatDate(f), f)));
+$('#sDateFmt').add(new Option('自訂…', ''));
+
+// 對話框裡改的先放在草稿，按「儲存」才寫進瀏覽器、套用到之後蓋的；按 Esc 關掉就不算
+let draft = null;
+const copy = o => JSON.parse(JSON.stringify(o));
+
+function openSettings() {
+  draft = copy(state.settings);
+  const fmt = draft.sign.dateFormat;
+  $('#sDateFmt').value = DATE_FORMATS.includes(fmt) ? fmt : '';
+  paintSettings();
+  $('#settings').returnValue = '';
+  $('#settings').showModal();
+}
+
+function getSet(path) {
+  const [kind, key] = path.split('.');
+  return draft[kind][key];
+}
+
+// 沒有改任何東西時「儲存」按不下去。外掛或靜態版自己的設定（例如填表規則）
+// 把「有沒有改」的判斷放進 SETTINGS_DIRTY，改了之後呼叫 updateSaveButton()
+const SETTINGS_DIRTY = [];
+function sameSettings(a, b) {
+  return Object.keys({ ...a, ...b }).every(kind =>
+    Object.keys({ ...a[kind], ...b[kind] }).every(key => a[kind]?.[key] === b[kind]?.[key]));
+}
+function updateSaveButton() {
+  if (!draft) return;
+  const dirty = !sameSettings(draft, state.settings) || SETTINGS_DIRTY.some(f => f());
+  $('#settings button[value=save]').disabled = !dirty;
+}
+
+function changeSetting(path, value) {
+  const [kind, key] = path.split('.');
+  draft[kind][key] = value;
+  paintSettings();
+}
+
+function paintSettings() {
+  const dlg = $('#settings');
+  dlg.querySelectorAll('input[data-set], textarea[data-set]').forEach(el => {
+    if (document.activeElement !== el) el.value = getSet(el.dataset.set);
+  });
+  dlg.querySelectorAll('[data-val]').forEach(el => el.textContent = getSet(el.dataset.val));
+  dlg.querySelectorAll('.seg[data-set]').forEach(seg => {
+    const v = getSet(seg.dataset.set);
+    seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
+  });
+  // 選單本身就顯示今天的樣子，只有自訂格式才需要另外預覽
+  const fmt = draft.sign.dateFormat;
+  const sel = $('#sDateFmt');
+  const custom = !DATE_FORMATS.includes(fmt) || sel.value === '';
+  sel.value = custom ? '' : fmt;
+  $('#sDateCustom').hidden = !custom;
+  $('#sDateHint').hidden = !custom;
+  $('#sDatePreview').hidden = !custom;
+  if (custom && document.activeElement !== $('#sDateCustom')) $('#sDateCustom').value = fmt;
+  $('#sDatePreview').textContent = '預覽：' + formatDate(fmt);
+  updateSaveButton();
+  const eg = ($('#docName').textContent || '報價單').replace(/\.pdf$/i, '');
+  $('#sSuffixEg').textContent = '例：' + eg + String(draft.output.suffix || '').replace(/[\\/:*?"<>|]/g, '_') + '.pdf';
+}
+
+document.querySelectorAll('[data-open-settings]').forEach(b => b.onclick = openSettings);
+
+$('#settings').querySelectorAll('input[data-set], textarea[data-set]').forEach(el => {
+  el.oninput = () => changeSetting(el.dataset.set, el.type === 'range' ? +el.value : el.value);
+});
+$('#settings').querySelectorAll('.seg[data-set]').forEach(seg => {
+  seg.querySelectorAll('button').forEach(b => b.onclick = () => changeSetting(seg.dataset.set, b.dataset.v));
+});
+$('#sDateFmt').onchange = e => {
+  if (e.target.value) return changeSetting('sign.dateFormat', e.target.value);
+  // 選了「自訂…」：從目前的格式開始改
+  paintSettings();
+  $('#sDateCustom').focus();
+};
+$('#sDateCustom').oninput = e => changeSetting('sign.dateFormat', e.target.value);
+$('#sReset').onclick = () => {
+  draft = copy(SETTINGS_DEFAULT);
+  $('#sDateFmt').value = SETTINGS_DEFAULT.sign.dateFormat;
+  paintSettings();
+};
+$('#settings').addEventListener('close', () => {
+  if ($('#settings').returnValue === 'save' && draft) {
+    state.settings = draft;
+    saveSettings();
+    applySettings();
+    renderChips();
+    refreshFont();
+    toast('已儲存設定');
+  }
+  draft = null;
+});
 
 function renderChips() {
   const box = $('#chips');
@@ -1762,7 +2072,6 @@ const TPL_KEYS = ['kind','name','dateText','nameSize','dateSize','gap','align','
 function remember(m) {
   const style = state.style[m.kind];
   STYLE_KEYS.forEach(k => style[k] = m[k]);
-  try { localStorage.setItem('pdfsign.style', JSON.stringify(state.style)); } catch {}
   if (m.kind === 'text') { state.freeText = m.name; return; }
   state.signName = m.name;
   state.signDate = m.dateText;
@@ -1896,7 +2205,7 @@ $('#save').onclick = async () => {
     const blob = await r.blob();
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = ($('#docName').textContent || 'document').replace(/\.pdf$/i, '') + '-已簽.pdf';
+    a.download = outputName($('#docName').textContent);
     a.click();
     URL.revokeObjectURL(a.href);
     toast('已下載');

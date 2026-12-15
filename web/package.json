@@ -1,0 +1,13 @@
+{
+  "name": "pdfsign-static",
+  "private": true,
+  "type": "module",
+  "description": "pdfsign 的純靜態版：用 MuPDF WASM 在瀏覽器裡處理 PDF，可部署到 GitHub Pages",
+  "license": "AGPL-3.0-or-later",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "mupdf": "1.28.1"
+  }
+}

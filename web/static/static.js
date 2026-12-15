@@ -136,7 +136,8 @@
   let defaultRules = null;
   const defaultRulesReady = realFetch('formfill.rules.jsonc')
     .then(r => (r.ok ? r.text() : null)).catch(() => null)
-    .then(t => { defaultRules = t; });
+    // 換行統一成 \n：文字框會把 \r\n 改掉，不統一的話永遠比對成「改過了」
+    .then(t => { defaultRules = t === null ? null : t.replace(/\r\n?/g, '\n'); });
 
   function savedRules() {
     try { return localStorage.getItem(RULES_KEY); } catch { return null; }
@@ -144,7 +145,7 @@
 
   async function rulesNow() {
     const custom = savedRules();
-    if (custom !== null) return { text: custom, source: '設定裡的填表規則' };
+    if (custom !== null) return { text: custom.replace(/\r\n?/g, '\n'), source: '設定裡的填表規則' };
     await defaultRulesReady;
     return { text: defaultRules, source: 'formfill.rules.jsonc' };
   }
@@ -554,9 +555,14 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
     const stateEl = box.querySelector('#sFfState');
     const resetBtn = box.querySelector('#sFfDefault');
     let timer = 0, seq = 0;
+    let opened = null;      // 打開設定時的那份規則，跟它不一樣才算有改
+    const dirty = () => opened !== null && ta.value !== opened;
+    const refreshSave = () => { if (typeof updateSaveButton === 'function') updateSaveButton(); };
+    if (typeof SETTINGS_DIRTY !== 'undefined') SETTINGS_DIRTY.push(dirty);
 
     async function check() {
       resetBtn.hidden = ta.value === defaultRules;
+      refreshSave();
       const mine = ++seq;
       let r;
       try { r = await call('formfillCheck', ta.value, '規則'); } catch { return; }
@@ -589,13 +595,15 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
     const dlg = document.querySelector('#settings');
     new MutationObserver(async () => {
       if (!dlg.open) return;
-      ta.value = (await rulesNow()).text ?? '';
+      ta.value = opened = (await rulesNow()).text ?? '';
       ta.scrollTop = 0;
       check();
     }).observe(dlg, { attributes: true, attributeFilter: ['open'] });
 
     dlg.addEventListener('close', () => {
-      if (dlg.returnValue !== 'save') return;
+      const changed = dirty();
+      opened = null;
+      if (dlg.returnValue !== 'save' || !changed) return;
       const before = savedRules();
       try {
         // 跟預設一樣就不另外存，之後網站更新預設規則時才會跟著更新

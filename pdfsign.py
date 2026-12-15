@@ -1740,6 +1740,19 @@ function getSet(path) {
   return draft[kind][key];
 }
 
+// 沒有改任何東西時「儲存」按不下去。外掛或靜態版自己的設定（例如填表規則）
+// 把「有沒有改」的判斷放進 SETTINGS_DIRTY，改了之後呼叫 updateSaveButton()
+const SETTINGS_DIRTY = [];
+function sameSettings(a, b) {
+  return Object.keys({ ...a, ...b }).every(kind =>
+    Object.keys({ ...a[kind], ...b[kind] }).every(key => a[kind]?.[key] === b[kind]?.[key]));
+}
+function updateSaveButton() {
+  if (!draft) return;
+  const dirty = !sameSettings(draft, state.settings) || SETTINGS_DIRTY.some(f => f());
+  $('#settings button[value=save]').disabled = !dirty;
+}
+
 function changeSetting(path, value) {
   const [kind, key] = path.split('.');
   draft[kind][key] = value;
@@ -1766,6 +1779,7 @@ function paintSettings() {
   $('#sDatePreview').hidden = !custom;
   if (custom && document.activeElement !== $('#sDateCustom')) $('#sDateCustom').value = fmt;
   $('#sDatePreview').textContent = '預覽：' + formatDate(fmt);
+  updateSaveButton();
   const eg = ($('#docName').textContent || '報價單').replace(/\.pdf$/i, '');
   $('#sSuffixEg').textContent = '例：' + eg + String(draft.output.suffix || '').replace(/[\\/:*?"<>|]/g, '_') + '.pdf';
 }

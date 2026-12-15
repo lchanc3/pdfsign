@@ -11,6 +11,9 @@ npm run build        # 輸出到 web/dist/，整個資料夾丟到任何靜態�
 
 本機試用：`python -m http.server 8766 --bind 127.0.0.1 -d web/dist`，再開 http://localhost:8766
 
+線上版：https://lchanc3.github.io/pdfsign/ 。main 上的 `web/`、`pdfsign.py`、`plugins/` 有改動時，
+`.github/workflows/pages.yml` 會自動重建發佈（倉庫的 Settings → Pages，Source 要選「GitHub Actions」）。
+
 - 介面直接取自 `pdfsign.py` 的前端，`build.mjs` 只換掉幾個呼叫伺服器的地方
 - 列出本機字型要 Chrome 或 Edge（Local Font Access API），而且要 https 或 localhost；
   其他瀏覽器可以改選字型檔（.ttf / .otf / .ttc）

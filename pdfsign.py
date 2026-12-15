@@ -952,11 +952,22 @@ body.mode-on .empty { display: none; }
   padding: 1.1rem 1.25rem .9rem;
   border-bottom: 1px solid var(--line);
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: .75rem;
 }
 .panel-head > div { flex: 1; min-width: 0; }
-.panel-head .open-settings { flex-shrink: 0; padding: .25rem .65rem; font-size: .82rem; }
+.panel-head .open-settings {
+  flex-shrink: 0;
+  width: 2rem; height: 2rem;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-color: transparent;
+  background: none;
+  color: var(--ink-soft);
+}
+.panel-head .open-settings:hover:not(:disabled) { border-color: var(--line); color: var(--ink); }
+.panel-head .open-settings svg { width: 18px; height: 18px; }
 
 /* ---------- 預設值設定 ---------- */
 
@@ -1126,7 +1137,13 @@ dialog.settings::backdrop { background: rgba(0,0,0,.25); }
         <div class="doc-name" id="docName"></div>
         <div class="doc-meta" id="docMeta"></div>
       </div>
-      <button class="open-settings" data-open-settings title="姓名、日期格式、對齊等預設值">設定</button>
+      <button class="open-settings" data-open-settings title="設定" aria-label="設定">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+      </button>
     </div>
     <div class="presets">
       <span class="presets-hint">下一個蓋上</span>
@@ -1255,6 +1272,14 @@ dialog.settings::backdrop { background: rgba(0,0,0,.25); }
           </div>
         </div>
       </fieldset>
+      <fieldset>
+        <legend>輸出</legend>
+        <div class="field">
+          <label for="sSuffix">檔名後面加上</label>
+          <input type="text" id="sSuffix" data-set="output.suffix" autocomplete="off" spellcheck="false">
+          <p class="hint" id="sSuffixEg"></p>
+        </div>
+      </fieldset>
       <!-- 外掛或靜態版要加自己的設定，放進這裡 -->
       <div id="settingsExtra"></div>
     </div>
@@ -1278,8 +1303,16 @@ const SETTINGS_DEFAULT = {
   sign: { name: '', dateFormat: '民國yyy年m月d日',
           nameSize: 22, dateSize: 12, gap: 6, align: 'center', layout: 'stack' },
   text: { name: '無關',
-          nameSize: 20, dateSize: 12, gap: 6, align: 'center', layout: 'stack' }
+          nameSize: 20, dateSize: 12, gap: 6, align: 'center', layout: 'stack' },
+  output: { suffix: '-已簽' }     // 下載檔名＝原檔名＋這段＋.pdf
 };
+
+// 下載的檔名：檔名不能有的字元換成底線
+function outputName(original) {
+  const base = (original || 'document').replace(/\.pdf$/i, '');
+  const suffix = String(state.settings.output.suffix || '').replace(/[\\/:*?"<>|]/g, '_');
+  return base + suffix + '.pdf';
+}
 const DATE_FORMATS = ['民國yyy年m月d日', 'yyy/mm/dd', 'yyy.mm.dd', 'yyymmdd',
                       'yyyy/mm/dd', 'yyyy-mm-dd'];
 
@@ -1733,6 +1766,8 @@ function paintSettings() {
   $('#sDatePreview').hidden = !custom;
   if (custom && document.activeElement !== $('#sDateCustom')) $('#sDateCustom').value = fmt;
   $('#sDatePreview').textContent = '預覽：' + formatDate(fmt);
+  const eg = ($('#docName').textContent || '報價單').replace(/\.pdf$/i, '');
+  $('#sSuffixEg').textContent = '例：' + eg + String(draft.output.suffix || '').replace(/[\\/:*?"<>|]/g, '_') + '.pdf';
 }
 
 document.querySelectorAll('[data-open-settings]').forEach(b => b.onclick = openSettings);
@@ -2154,7 +2189,7 @@ $('#save').onclick = async () => {
     const blob = await r.blob();
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = ($('#docName').textContent || 'document').replace(/\.pdf$/i, '') + '-已簽.pdf';
+    a.download = outputName($('#docName').textContent);
     a.click();
     URL.revokeObjectURL(a.href);
     toast('已下載');

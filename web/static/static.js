@@ -311,7 +311,12 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
 .fp-foot { padding:.7rem 1.25rem; border-top:1px solid var(--line); display:flex; justify-content:space-between; gap:.5rem; }
 `;
 
-  const SAMPLE = { kai: '姓名 民國115年12月15日', latin: 'AD 115/12/15 Abc' };
+  // 預覽文字用使用者自己在設定裡填的姓名和日期格式（設定還開著就用尚未儲存的那份）
+  function sampleText() {
+    const set = (typeof draft !== 'undefined' && draft) || state.settings;
+    const date = formatDate(set.sign.dateFormat);
+    return mode === 'kai' ? `${set.sign.name || '姓名'} ${date}` : `${date} AaBb 0123`;
+  }
   const LABEL = { kai: '中文字型', latin: '英數字型' };
   let dialog, listBox, search, msg, mode = 'kai', all = null;
 
@@ -477,6 +482,7 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
       g.textContent = text;
       return g;
     };
+    const sample = sampleText();
     const row = f => {
       const b = document.createElement('button');
       b.dataset.ps = f.postscriptName;
@@ -484,7 +490,7 @@ dialog.fp::backdrop { background: rgba(0,0,0,.25); }
       const n = document.createElement('span'); n.className = 'fp-name';
       n.textContent = shown(f) === f.family ? f.family : `${shown(f)}（${f.family}）`;
       n.title = f.family;
-      const s = document.createElement('span'); s.className = 'fp-sample'; s.textContent = SAMPLE[mode];
+      const s = document.createElement('span'); s.className = 'fp-sample'; s.textContent = sample;
       // 預覽直接用系統字型的名字，不用先讀檔
       s.style.fontFamily = `"${f.family.replace(/"/g, '')}", "${f.postscriptName}", serif`;
       b.append(n, s);
